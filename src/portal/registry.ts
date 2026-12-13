@@ -8,6 +8,7 @@ export interface GameRegistration {
   description: string;
   genre: string;
   players: string;
+  hasAudio?: boolean;
   thumbnail: string | ComponentType<{ label: string }>;
   thumbnailAlt: string;
   component: LazyExoticComponent<ComponentType>;
@@ -23,4 +24,9 @@ export const games: readonly GameRegistration[] = [{
   genre: 'ボードゲーム', players: '2人', thumbnail: DiscThumbnail,
   thumbnailAlt: '中央に白黒の石を置いた8×8のオセロ盤',
   component: lazy(() => import('../games/reversi/Reversi')),
+}, {
+  id: '03', name: 'RE:TRACE', hasAudio: true, description: '敵の編隊を突破して3つの時代を飛ぶ',
+  genre: 'フライトシューティング', players: '1人・キーボード', thumbnail: new URL('../games/retrace/cover.svg', import.meta.url).href,
+  thumbnailAlt: '海上のゲートへ向かう白と朱色の機体',
+  component: lazy(() => import('../games/retrace/Retrace')),
 }];
