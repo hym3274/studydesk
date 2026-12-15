@@ -1,7 +1,7 @@
 import { motion, target, years, type Flight } from './flight';
-import { eraAt, type Field } from './levels';
+import type { Field } from './levels';
 import { distanceAt, forkX, sectorTime, type Route } from './course';
-import { escapeDepth, missionGate, type Mission } from './mission';
+import { escapeDepth, missionGate, nextEra, type Mission } from './mission';
 
 export type Destination={
   field:Field; era:number; sector:number; route:Route; phase:number;
@@ -18,7 +18,7 @@ export function destination(f:Flight,m?:Mission,route:Route=m?.route??'coast',pr
   const sector=m?Math.min(4,m.sector+1):0;
   const chasing=m?.sector===4;
   const phase=chasing?m.phase+1:0;
-  const era=m?eraAt(m.level,sector,phase):(f.era+1)%years.length;
+  const era=m?nextEra(m):(f.era+1)%years.length;
   // Mount the preview camera at the ring's actual world coordinates. A chase
   // ring can open anywhere along the route, depending on when the core breaks.
   const time=m?(chasing?m.warpAt:sector*sectorTime):f.elapsed;

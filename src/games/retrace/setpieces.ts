@@ -298,7 +298,23 @@ export function scenery() {
   const core=new T.MeshBasicMaterial({color:0xffbf20,fog:false});
   place(relay,new T.OctahedronGeometry(1.43),core);
   place(relay,new T.TorusGeometry(1.42,.22,5,8),new T.MeshBasicMaterial({color:0x25142c}));
-  root.add(field.group,relay);
+  const passed=field.group.clone(),passedRelay=relay.clone();
+  root.add(field.group,relay,passed,passedRelay);
+
+  function positionBarrier(track:Track,m:Mission,wall:Wall|undefined,panelMesh:T.Group,device:T.Group){
+    const depth=wall?wall.distance-m.distance:Infinity;
+    device.visible=!!wall?.relay && depth<140;
+    if(wall && device.visible){
+      track.position(device.position,{...relayPosition(wall),depth:depth-.55});
+      device.rotation.z=m.pilot.elapsed*2.1;
+    }
+    panelMesh.visible=!!wall && depth<139;
+    if(wall && panelMesh.visible){
+      const panel=wallPanel(wall);
+      track.position(panelMesh.position,{...panel,depth});
+      panelMesh.scale.set(panel.width,panel.height,1);
+    }
+  }
 
   function update(track:Track,m:Mission,visibleEra=m.pilot.era) {
     for(const p of props) {
@@ -310,20 +326,10 @@ export function scenery() {
       if(p.mesh.position.y>45) track.orient(p.mesh,depth);
     }
     const wall=m.level.walls[m.route][m.nextWall];
-    relay.visible=!!wall?.relay && wall.distance-m.distance<140;
-    if(wall && relay.visible){
-      track.position(relay.position,{...relayPosition(wall),depth:wall.distance-m.distance-.55});
-      relay.rotation.z=m.pilot.elapsed*2.1;
-      core.color.setHex(m.pilot.elapsed-m.relayFlash<.12?0xffffff:m.relayHp>1?0xffc829:0xff7820);
-    }
-    field.group.visible=!!wall && wall.distance-m.distance<139;
-    if(wall && field.group.visible){
-      const depth=wall.distance-m.distance;
-      const panel=wallPanel(wall);
-      track.position(field.group.position,{...panel,depth});
-      field.group.scale.set(panel.width,panel.height,1);
-      field.face.opacity=.28+.085*Math.sin(13*m.pilot.elapsed);
-    }
+    positionBarrier(track,m,wall,field.group,relay);
+    positionBarrier(track,m,m.passedWall,passed,passedRelay);
+    core.color.setHex(m.pilot.elapsed-m.relayFlash<.12?0xffffff:m.relayHp>1?0xffc829:0xff7820);
+    field.face.opacity=.28+.085*Math.sin(13*m.pilot.elapsed);
   }
   return {root,update};
 }

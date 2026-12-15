@@ -42,7 +42,10 @@ describe('ミッションの経路',()=>{
     expect(m.sector).toBe(1);
     expect(m.route).toBe('ridge');
     expect(m.gateHits).toBe(0);
-    expect(m.pilot.era).toBe(1);
+    expect(m.pilot.era).toBe(m.level.eras[0]);
+    expect(m.lastWarp).toBeLessThan(0);
+    expect(m.cues).not.toContain('gate');
+    expect(createMission(m.checkpoint).pilot.era).toBe(m.pilot.era);
   });
 
   it('ゲートで回復し、途中からの再挑戦で直前の分岐と点数を保持する',()=>{

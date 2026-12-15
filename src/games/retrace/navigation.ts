@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { Progress } from './progress';
 import { levels, type StageId, type Difficulty } from './levels';
 import { years } from './flight';
 import { smooth } from './transit';
@@ -50,7 +51,7 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
   function hit(x:number,y:number){
     return buttons.find(b=>Math.abs(b.x-x)<=b.w/2 && Math.abs(b.y-y)<=b.h/2)?.command;
   }
-  function draw(c:CanvasRenderingContext2D,dt:number,time:number,reduced:boolean,difficulty:Difficulty,scores:number[]){
+  function draw(c:CanvasRenderingContext2D,dt:number,time:number,reduced:boolean,difficulty:Difficulty,progression:Progress){
     const {width:w,height:h}=c.canvas;
     elapsed+=dt;
     if(reduced) time=0;
@@ -59,7 +60,7 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     const zoom=1+(origin===selected?0:.062*Math.sin(progress*Math.PI));
     const view=chart(w,h,focus,zoom);
     const {earth,moon,radius,nodes,launch,back,difficulty:levelButton,compact,font:f}=view;
-    buttons=view.buttons;
+    buttons=view.buttons.filter(b=>typeof b.command!=='number' || progression.unlocked(b.command));
     function curve(i:number){
       const a=nodes[i]!,b=nodes[i+1]!;
       return new T.QuadraticBezierCurve(a,new T.Vector2((a.x+b.x)/2,Math.min(a.y,b.y)-.144*h),b);
@@ -120,11 +121,12 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     c.restore();
     routes.forEach((route,i)=>{
       const a=route.v0,b=route.v1,d=route.v2;
-      const color=scores[i]?ice:'#c5d8e8';
+      const open=progression.unlocked((i+1) as StageId);
+      const color=open?ice:'#869bb0';
       c.beginPath();c.moveTo(a.x,a.y);c.quadraticCurveTo(b.x,b.y,d.x,d.y);
       c.lineWidth=f*.215;c.strokeStyle='#02112999';c.stroke();
       c.lineWidth=f*.083;c.strokeStyle=color;
-      c.setLineDash(scores[i]?[]:[f*.32,f*.32]);c.stroke();c.setLineDash([]);
+      c.setLineDash(open?[]:[f*.32,f*.32]);c.stroke();c.setLineDash([]);
       const p=route.getPoint(.59),tangent=route.getTangent(.59);
       c.save();
       c.translate(p.x,p.y);c.rotate(Math.atan2(tangent.y,tangent.x));
@@ -133,7 +135,7 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
         line(points,ink,f*.245);line(points,color,f*.107);
       }
       c.restore();
-      if(!reduced){
+      if(open && !reduced){
         const pulse=route.getPoint((time*.205+.37*i)%1);
         c.fillStyle=white;c.shadowBlur=f*.53;c.shadowColor=ice;
         c.beginPath();c.arc(pulse.x,pulse.y,f*.105,0,tau);c.fill();c.shadowBlur=0;
@@ -141,13 +143,18 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     });
     for(const level of levels){
       const id=level.id,p=nodes[id]!,active=id===selected;
-      const color=active?gold:hover===id?white:ice;
+      const locked=!progression.unlocked(id);
+      const color=locked?'#99acbd':active?gold:hover===id?white:ice;
       const r=f*(active?.68:.49);
       c.save();c.translate(p.x,p.y);
       c.fillStyle=ink;c.beginPath();c.arc(0,0,r,0,tau);c.fill();
       c.shadowColor=color;c.shadowBlur=.39*f;
       arc(0,0,r,color,.11*f);
-      fill([[0,-r*.53],[r*.53,0],[0,r*.53],[-r*.53,0]],color);
+      if(locked){
+        c.fillStyle=color;
+        c.fillRect(-.24*f,-.05*f,.48*f,.33*f);
+        arc(0,-.05*f,.154*f,color,.086*f,Math.PI,tau);
+      }else fill([[0,-r*.53],[r*.53,0],[0,r*.53],[-r*.53,0]],color);
       c.shadowBlur=0;
       if(active||hover===id){
         for(let j=0;j<4;j++){
@@ -160,8 +167,9 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
       fill([[-bw,cy-.78*f],[bw,cy-.78*f],[bw,cy+.39*f],[bw-.39*f,cy+.78*f],[-bw,cy+.78*f]],'#031025e6');
       c.fillStyle=color;c.fillRect(-bw,cy-.78*f,.126*f,1.56*f);
       text('0'+(id+1),-bw+.76*f,cy,.75*f,color,'center',true);
-      text(level.name,.25*f,cy-.026*f,.854*f,active?gold:white);
-      if(scores[id]) line([[bw-.89*f,cy],[bw-.72*f,cy+.16*f],[bw-.41*f,cy-.2*f]],color,.081*f);
+      text(level.name,.25*f,cy-.026*f,.854*f,locked?color:active?gold:white);
+      if(locked) text('0'+id+' クリアで解放',0,cy+1.34*f,.74*f,white);
+      if(!locked && progression.cleared(id)) line([[bw-.89*f,cy],[bw-.72*f,cy+.16*f],[bw-.41*f,cy-.2*f]],color,.081*f);
       c.restore();
     }
     const top=h*.083;
@@ -181,7 +189,8 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     line([[left,baseline],[left+f*3,baseline]],gold,.123*f);
     text('0'+(selected+1),left,h*.853,f*2.1,gold,'left',true);
     text(level.name,left+f*2.86,h*.851,f*1.39,white,'left');
-    text(years[level.eras[0]]+' 年　 /　'+(scores[selected]?'最高 '+scores[selected]+' 点':'未クリア'),left,h*.934,f*.774,'#a8c7e4','left');
+    const best=progression.best(selected,difficulty);
+    text(years[level.eras[0]]+' 年　 /　'+(best?'最高 '+best+' 点':'未クリア'),left,h*.934,f*.774,'#a8c7e4','left');
     if(!compact){
       text('← →　選択　　 ↑ ↓　難易度',w-left,baseline-.99*f,.72*f,'#bbd6ee','right');
     }

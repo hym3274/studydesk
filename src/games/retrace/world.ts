@@ -10,7 +10,7 @@ import { slipstream } from './slipstream';
 import { Track } from './track';
 import { actors } from './actors';
 import { createMission, missionGate, rollDuration, type Mission } from './mission';
-import { type Point } from './course';
+import { distanceAt, type Point } from './course';
 import { scenery } from './setpieces';
 import { portals } from './portals';
 import type { Destination, Transit } from './transit';
@@ -101,7 +101,19 @@ function stage(era:number, glow:T.Texture, reflection:T.Texture, track:Track, fi
           track.position(gate.position,p);
           track.orient(gate,p.depth,time*.44);
         }
-        passing.visible=false;
+        // Keep the missed rim in world space until the trailing camera clears it.
+        const depth=m.lastGateAt<0 ? -Infinity : distanceAt(m.lastGateAt)-distance;
+        passing.visible=m.lastGateAt>m.lastWarp && depth>-18;
+        if(passing.visible){
+          const {lastGateX:x,lastGateY:y}=m;
+          track.position(passing.position,{x,y,depth});
+          track.orient(passing,depth,time*.44);
+          if(m.sector===1){
+            secondary.visible=true;
+            track.position(secondary.position,{x:-x,y,depth});
+            track.orient(secondary,depth,-time*.53);
+          }
+        }
         return;
       }
       gate.rotation.set(0,0,0);
@@ -300,7 +312,7 @@ export function world(canvas:HTMLCanvasElement,context:WebGL2RenderingContext) {
         if(!tr) {
           action.update(track,m);
           const gate=missionGate(m);
-          if(gate) action.fork(active.secondary,track,m,gate);
+          if(gate && m.sector===0) action.fork(active.secondary,track,m,gate);
         }
       }
       if(tr){

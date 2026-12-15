@@ -6,6 +6,7 @@ import { world } from './world';
 import { advance, createMission, tickRate, type Mission } from './mission';
 import type { Route } from './course';
 import { area, levels, nextStage, type Difficulty, type StageId } from './levels';
+import { createProgress } from './progress';
 import { demonstration } from './demo';
 import { drawHud } from './hud';
 import { beginTransit, drawTransit, type Transit } from './transit';
@@ -24,21 +25,7 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
   let mission:Mission|undefined;
   let crossing:Transit|undefined;
   let stage:StageId=0, difficulty:Difficulty='standard';
-  const best=new Map<string,number>();
-  function record(value=0,id=stage) {
-    const key='retrace:best:'+id+':'+difficulty;
-    if(!best.has(key)) {
-      let points=0;
-      try { points=Number(localStorage.getItem(key)); } catch { /* Local storage is optional. */ }
-      best.set(key,Number.isSafeInteger(points) && points>0 ? points : 0);
-    }
-    const prior=best.get(key)!;
-    if(value>prior){
-      best.set(key,value);
-      try { localStorage.setItem(key,String(value)); } catch { /* Session only. */ }
-    }
-    return best.get(key)!;
-  }
+  const progress=createProgress();
   let demo:ReturnType<typeof demonstration>|undefined;
   let nextDemo:Route='coast';
   let pending=0, roll=false, fire=false;
@@ -71,6 +58,7 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
     dirty=true;
   }
   function start(kind:'mission'|'retry'|'practice'|'demo'){
+    if(!progress.unlocked(stage)) return;
     keys.clear();
     pending=0;
     crossing=undefined;
@@ -92,7 +80,7 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
     keys.clear();
     const map=scene.navigation();
     map.select(stage,true);
-    if(advance && stage<levels.length-1){
+    if(advance && stage<levels.length-1 && progress.unlocked(nextStage(stage))){
       stage=nextStage(stage);
       map.select(stage);
     }
@@ -103,7 +91,7 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
     else if(command==='back') {
       mode='title'; mission=undefined; flight=initial(); demo=undefined;
     } else if(command==='launch') start('mission');
-    else if(command!==stage) {
+    else if(command!==stage && progress.unlocked(command)) {
       stage=command;
       scene.navigation().select(stage);
     }
@@ -146,8 +134,8 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
     if(mode==='map'){
       if(e.code==='Escape') choose('back');
       if(e.code==='Enter') choose('launch');
-      if(['ArrowLeft','KeyA'].includes(e.code)) choose(nextStage(stage,-1));
-      if(['ArrowRight','KeyD'].includes(e.code)) choose(nextStage(stage));
+      if(['ArrowLeft','KeyA'].includes(e.code)) choose(progress.move(stage,-1));
+      if(['ArrowRight','KeyD'].includes(e.code)) choose(progress.move(stage,1));
       if(['ArrowUp','ArrowDown','KeyW','KeyS'].includes(e.code)) choose('difficulty');
       return;
     }
@@ -168,8 +156,8 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
       if(e.code==='KeyP'||e.code==='Enter') play();
     } else if(mode==='title'){
       if(preview===undefined){
-        if(e.code==='ArrowLeft'||e.code==='KeyA') stage=nextStage(stage,-1);
-        if(e.code==='ArrowRight'||e.code==='KeyD') stage=nextStage(stage);
+        if(e.code==='ArrowLeft'||e.code==='KeyA') stage=progress.move(stage,-1);
+        if(e.code==='ArrowRight'||e.code==='KeyD') stage=progress.move(stage,1);
         if(['ArrowUp','ArrowDown','KeyW','KeyS'].includes(e.code)) difficulty=difficulty==='standard'?'ace':'standard';
       }
       if(e.code==='KeyG') start('practice');
@@ -196,7 +184,7 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
     const w=screen.width,h=screen.height,m=w/2,u=Math.min(w/960,h/580);
     const size=Math.max(14*u,Math.min(w/28,h/31));
     if(mode==='map'){
-      scene.navigation().draw(ctx!,dt,clock,scene.reduced.matches,difficulty,levels.map(level=>record(0,level.id)));
+      scene.navigation().draw(ctx!,dt,clock,scene.reduced.matches,difficulty,progress);
       frame=requestAnimationFrame(draw);
       return;
     }
@@ -231,7 +219,7 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
         }
         if(mission.state==='defeat'||mission.state==='victory'){
           keys.clear();
-          if(!demo && mission.state==='victory') record(mission.points);
+          if(!demo && mission.state==='victory') progress.complete(stage,difficulty,mission.points);
           music?.finish(mission.state==='victory');
           mode='done';
         }
@@ -315,9 +303,10 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
       const level=levels[stage];
       label(years[level.eras[0]]!,w*.05,h*.093,size,'white','left');
       label(years[level.eras[0]===2?0:2]!,w*.95,h*.093,size,'white','right');
-      const top=record();
+      const top=progress.best(stage,difficulty);
       if(top) label('最高  '+top+' 点',w*.95,h*.148,size*.8,'rgb(255,222,126)','right');
-      label('←　0'+(stage+1)+'  '+level.name+'　→',m,h*.748,size*1.18);
+      const name='0'+(stage+1)+'  '+level.name;
+      label(progress.unlocked(1)?'←　'+name+'　→':name,m,h*.748,size*1.18);
       label('↑ ↓　'+(difficulty==='standard'?'通常':'上級')+'　　 Enter　ステージ選択',m,h*.824,size*1.03,'rgb(255,225,137)');
       label('矢印 / WASD　移動　　Space　連射　　Shift　回転回避',m,h*.9,size*.91);
       label('G　ゲート練習　　V　デモ　　1 2 3　時代を見る　　Esc　一覧',m,h*.961,size*.78,'rgb(197,230,255)');
@@ -368,8 +357,10 @@ function run(screen: HTMLCanvasElement, exit:()=>void, sound:boolean) {
         const lost=mission.state==='defeat';
         label(demo?'デモ飛行終了':lost?'撃墜されました':'中ボス撃破',m,h*.31,size*2);
         const level=mission.level;
-        const branch=mission.sector>0?'　'+level.branches[mission.route]+'ルート':'';
-        label(area(level,mission.sector,mission.route)+branch,m,h*.396,size*.9,'rgb(163,237,255)');
+        const location=area(level,mission.sector,mission.route,flight.era);
+        const branch=level.branches[mission.route];
+        const route=location===branch?'ルート':mission.sector>0?'　'+branch+'ルート':'';
+        label(location+route,m,h*.396,size*.9,'rgb(163,237,255)');
         label(mission.points+' 点　　 撃破 '+mission.kills+' 機　　 リング '+mission.gateHits+' / 4',m,h*.5,size*1.08);
         const accuracy=Math.round(100*mission.landed/Math.max(1,mission.fired));
         const objective=stage===1?'　　 壁の解除 '+mission.relays+' 回':stage===2?'　　 岩の破壊 '+mission.rocks+' 個':'';

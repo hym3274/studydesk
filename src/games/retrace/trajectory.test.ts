@@ -1,7 +1,55 @@
 import { describe, expect, it } from 'vitest';
 import { distanceAt, paths } from './course';
 import { fireAt, fireStraight, flyShot, sightDepth } from './trajectory';
-import { advance, createMission } from './mission';
+import { advance, createMission, hull, tickRate } from './mission';
+
+describe('判定後の描画',()=>{
+  const idle={dx:0,dy:0,fire:false,roll:false};
+  it.each([false,true])('回避した弾は自機を抜けた後も飛び、再判定されない (回転=%s)',roll=>{
+    const m=createMission();
+    const shot=fireAt(m.level.paths[m.route],0,0,{x:0,y:7,depth:42},roll?0:3,7,.5);
+    m.shots.push(shot);
+    advance(m,tickRate/2+2,{...idle,roll});
+    expect(m.shots).not.toContain(shot);
+    expect(m.passingShots).toContain(shot);
+    expect(shot.depth).toBeLessThan(0);
+    expect(m.health).toBe(hull);
+    m.pilot.x=shot.endX;
+    advance(m,tickRate,idle);
+    expect(m.health).toBe(hull);
+    expect(m.passingShots).not.toContain(shot);
+  });
+  it('直撃時はダメージを一度だけ与えて弾を消す',()=>{
+    const m=createMission();
+    m.shots.push(fireAt(m.level.paths[m.route],0,0,{x:0,y:7,depth:42},0,7,.5));
+    advance(m,tickRate,idle);
+    expect(m.health).toBe(hull-1);
+    expect(m.passingShots).toHaveLength(0);
+    expect(m.shots).toHaveLength(0);
+  });
+  it('自機の弾は射程を超えても奥に進んでから消える',()=>{
+    const m=createMission();
+    m.pilot.y=2;
+    advance(m,1,{...idle,fire:true});
+    const shot=m.shots[0]!;
+    advance(m,Math.round(.8*tickRate),idle);
+    expect(shot.depth).toBeGreaterThan(90);
+    expect(m.shots).not.toContain(shot);
+    expect(m.passingShots).toContain(shot);
+    advance(m,tickRate,idle);
+    expect(m.passingShots).not.toContain(shot);
+  });
+  it('通過した障害壁と次の壁は独立して管理する',()=>{
+    const m=createMission();
+    const wall=m.level.walls[m.route][0]!;
+    advance(m,Math.round(wall.time*tickRate)+2,idle);
+    expect(m.nextWall).toBe(1);
+    expect(m.passedWall).toBe(wall);
+    advance(m,tickRate,idle);
+    expect(m.passedWall).toBeUndefined();
+    expect(m.nextWall).toBe(1);
+  });
+});
 
 describe('直進弾と照準',()=>{
   it.each([0,2.8,6.8,13.85,16.2,24.1,44.65,51.5,64])('カーブ・上昇中も発射後の弾は直線を飛ぶ (%s秒)',start=>{

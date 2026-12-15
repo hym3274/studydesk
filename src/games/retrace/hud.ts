@@ -153,7 +153,7 @@ export function drawHud(c:CanvasRenderingContext2D,m:Mission,project:Projection,
   }
 
   label(years[f.era]!,pad,pad*1.27,22*unit,'left');
-  label(area(m.level,m.sector,m.route),pad+68*unit,pad*1.27,13*unit,'left');
+  label(area(m.level,m.sector,m.route,f.era),pad+68*unit,pad*1.27,13*unit,'left');
   for(let i=0;i<hull;i++) {
     c.save();
     c.translate(pad+unit*(2+18*i),pad+20*unit);

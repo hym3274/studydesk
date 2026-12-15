@@ -1,10 +1,14 @@
 import { bossTime, distanceAt, forkX, relayPosition, safe, sectorTime,
-  type Pattern, type Point, type Route, type Wave } from './course';
+  type Pattern, type Point, type Route, type Wall, type Wave } from './course';
 import { eraAt, levels, type Difficulty, type Level, type StageId } from './levels';
 import { fireAt, fireStraight, flyShot, type Pulse } from './trajectory';
 import { initial, radius, steer, years, type Flight } from './flight';
 
 export const hull = 8;
+// The chase camera trails the pilot by up to 13 units. Allow for bank and yaw.
+export const behindCamera=-24;
+export const farShot=240;
+export const sweepDuration=.31;
 export const sweepRadius=2.25;
 const escapeDuration=2;
 export const rollDuration = .63;
@@ -21,13 +25,15 @@ export type Hostile = Point & {
   charge:number; coreX:number; coreY:number;
 };
 type Sweep = { vertical:boolean; center:number; fireAt:number; fired:boolean };
-type Checkpoint = { stage:StageId; difficulty:Difficulty; sector:number; points:number; kills:number; hits:number; route:Route; rocks:number; relays:number; fired:number; landed:number };
+type Checkpoint = { stage:StageId; difficulty:Difficulty; sector:number; era?:number; points:number; kills:number; hits:number; route:Route; rocks:number; relays:number; fired:number; landed:number };
 type Message = { text:string; until:number };
 export type Mission = {
   level:Level; difficulty:Difficulty; relayHp:number; relayFlash:number;
   rocks:number; relays:number; fired:number; landed:number;
   pilot:Flight; ticks:number; distance:number; sector:number; route:Route; health:number;
   enemies:Hostile[]; shots:Pulse[]; bursts:Burst[]; nextId:number;
+  // Render-only objects. Never used for collisions, warnings or demo steering.
+  passingShots:Pulse[]; passingEnemies:Hostile[]; passedWall?:Wall;
   nextWave:number; nextWall:number; hitAt:number; nextShot:number;
   rollAt:number; rollSign:number; hurtAt:number; invincibleUntil:number;
   points:number; kills:number; gateHits:number; checkpoint:Checkpoint;
@@ -45,9 +51,10 @@ export function createMission(start:Partial<Checkpoint>={}):Mission {
   const elapsed=sector*sectorTime;
   const m:Mission={
     level,difficulty,relayHp:2,relayFlash:-10,rocks,relays,fired,landed,
-    pilot:{...initial(),elapsed,era:eraAt(level,sector)},
+    pilot:{...initial(),elapsed,era:checkpoint.era??eraAt(level,sector)},
     ticks:elapsed*tickRate, distance:distanceAt(elapsed), sector,route,health:hull,points,kills,
     gateHits:hits,checkpoint,enemies:[],shots:[],bursts:[],nextId:1,
+    passingShots:[],passingEnemies:[],
     nextWave:level.waves[route].filter(w=>w.at<elapsed).length,
     nextWall:level.walls[route].filter(w=>w.time<elapsed).length,
     hitAt:-10,nextShot:0,rollAt:-10,rollSign:1,hurtAt:-10,invincibleUntil:0,
@@ -66,6 +73,11 @@ function radio(m:Mission,text:string,duration=2.6) {
 function introduce(m:Mission) {
   if(m.sector===4){ startPhase(m); return; }
   const low=m.route==='coast';
+  if(m.pilot.era!==eraAt(m.level,m.sector)){
+    radio(m,m.sector===1?(low?'低いルートに入るよ。高度を下げて！':'上のルートに入るよ。高度を上げて！'):
+      m.sector===2?'前方に敵機を確認したよ。':'この先で上昇するよ。',3.1);
+    return;
+  }
   const text=[
     ['前方に敵機が3機。少し先を狙って！',
       low?'海上トンネルに入るよ。高度を下げて！':'風車の上を抜けるよ。高度を上げて！',
@@ -85,6 +97,12 @@ export function missionGate(m:Mission) {
   return {x:m.sector===0 && m.pilot.x<0 ? -forkX : gate.x, y:gate.y,depth};
 }
 
+// Each stage cycles through the same three eras on the approach and in pursuit.
+export function nextEra(m:Mission) {
+  const cycle=m.level.boss.eras;
+  return cycle[(cycle.indexOf(m.pilot.era)+1)%cycle.length]!;
+}
+
 function enterSector(m:Mission) {
   const gate=missionGate(m)!;
   const f=m.pilot;
@@ -95,17 +113,23 @@ function enterSector(m:Mission) {
     m.health=Math.min(hull,m.health+1);
     m.points+=500;
     m.cues.push('repair');
+    f.era=nextEra(m);
+    m.lastWarp=f.elapsed;
+    m.cues.push('gate');
   }
   m.lastGateX=gate.x;
   m.lastGateY=gate.y;
   m.lastGateAt=f.elapsed;
   m.sector++;
-  f.era=eraAt(m.level,m.sector);
-  m.lastWarp=f.elapsed;
-  m.cues.push('gate');
-  m.enemies.length=m.shots.length=m.bursts.length=0;
+  if(hit){
+    m.passingShots.length=m.passingEnemies.length=m.bursts.length=0;
+    m.passedWall=undefined;
+  }else{
+    m.passingShots.push(...m.shots);
+  }
+  m.enemies.length=m.shots.length=0;
   m.relayHp=2;
-  m.checkpoint={stage:m.level.id,difficulty:m.difficulty,sector:m.sector,points:m.points,
+  m.checkpoint={stage:m.level.id,difficulty:m.difficulty,sector:m.sector,era:f.era,points:m.points,
     kills:m.kills,hits:m.gateHits,route:m.route,rocks:m.rocks,relays:m.relays,fired:m.fired,landed:m.landed};
   introduce(m);
 }
@@ -227,18 +251,20 @@ export function inSweep(band:Sweep,f:Flight) {
 function startPhase(m:Mission,retreating?:Hostile) {
   const t=m.pilot.elapsed;
   m.phaseAt=t;
-  m.pilot.era=eraAt(m.level,4,m.phase);
+  if(retreating){
+    m.pilot.era=nextEra(m);
+    m.lastWarp=t;
+  }
   m.warpAt=Infinity;
   m.nextSweep=t+(m.difficulty==='ace'?1.32:1.64);
-  m.lastWarp=t;
   const hp=m.level.boss.hp[m.phase]!;
   if(retreating) {
     Object.assign(retreating,{hp,depth:74,x:0,y:7,bank:0,born:t,volley:0,charge:0,coreX:0,coreY:0});
   } else addHostile(m,'boss',0,7,0,hp);
   radio(m,[
-    ['未来機を捕捉した。中央のコアを狙って！','港の上空で追いついた。攻撃を続けて！','赤岩海岸に戻った。護衛機が来る！'],
-    ['防衛機だ。左の発光部を狙って！','水没した発電所の上で追いついた。右側を狙って！','両側が停止した。中央のコアを狙って！'],
-    ['採掘母船が岩を放出してる。中央を狙おう。','母船が過去に戻った。岩が来るよ！','母船の動きが速くなった。進行方向を狙って！']
+    ['未来機を捕捉した。中央のコアを狙って！','追いついたよ。攻撃を続けて！','護衛機が来る！'],
+    ['防衛機だ。左の発光部を狙って！','防衛機に追いついた。右側を狙って！','両側が停止した。中央のコアを狙って！'],
+    ['採掘母船が岩を放出してる。中央を狙おう。','母船から岩が飛んでくるよ！','母船の動きが速くなった。進行方向を狙って！']
   ][m.level.id]![m.phase]!,3.1);
 }
 
@@ -301,7 +327,7 @@ function flyBoss(m:Mission,e:Hostile) {
     m.cues.push('blast');
     if(inSweep(sweep,m.pilot)) hurt(m,2,true);
   }
-  if(sweep && m.pilot.elapsed>=sweep.fireAt+.31) m.sweep=undefined;
+  if(sweep && m.pilot.elapsed>=sweep.fireAt+sweepDuration) m.sweep=undefined;
   if((m.phase===2 || m.difficulty==='ace') && m.ticks-Math.round(m.phaseAt*tickRate)===2*tickRate) {
     spawnWave(m,{pattern:'sweep',x:-6,y:8,at:m.pilot.elapsed});
   }
@@ -330,6 +356,7 @@ function damage(m:Mission,e:Hostile) {
   }
   m.points+=1200;
   m.sweep=undefined;
+  m.passingShots.push(...m.shots);
   m.shots.length=0;
   m.enemies=m.enemies.filter(enemy=>enemy===e);
   if(m.phase+1<m.level.boss.hp.length){
@@ -339,7 +366,7 @@ function damage(m:Mission,e:Hostile) {
     m.warpAt=(m.ticks+escapeDuration*tickRate)/tickRate;
     burst(m,e,'sparks');
     m.cues.push('escape');
-    radio(m,'敵が'+years[eraAt(m.level,4,m.phase+1)]+'年に逃げる。追いかけよう！',escapeDuration);
+    radio(m,'敵が'+years[nextEra(m)]+'年に逃げる。追いかけよう！',escapeDuration);
   } else {
     burst(m,e,'wreck');
     m.cues.push('break');
@@ -403,17 +430,38 @@ function moveShots(m:Mission) {
         const radius=e.pattern==='rock'?2.46:e.pattern==='boss'?1.83:e.pattern==='pursuit'?1.52:1.19;
         return Math.hypot(e.x-ax-(p.x-ax)*u,e.y-ay-(p.y-ay)*u)<radius;
       });
-      if(hit || strikeRelay(m,p) || p.depth>90) m.shots.splice(i,1);
+      if(hit || strikeRelay(m,p)) m.shots.splice(i,1);
+      else if(p.depth>90){
+        m.shots.splice(i,1);
+        m.passingShots.push(p);
+      }
       if(hit){
         damage(m,hit);
         if(!m.shots.length) break;
       }
     } else if(t+1e-8>=p.arrival){
-      if(Math.hypot(p.endX-m.pilot.x,p.endY-m.pilot.y)<1.43) hurt(m,1);
+      const contact=Math.hypot(p.endX-m.pilot.x,p.endY-m.pilot.y)<1.43;
+      if(contact && t>=m.invincibleUntil && t-m.rollAt>=rollDuration) hurt(m,1);
+      else m.passingShots.push(p);
       m.shots.splice(i,1);
       if(m.state!=='running') break;
     }
   }
+}
+
+function movePastPilot(m:Mission,travel:number){
+  const time=m.pilot.elapsed;
+  for(let i=m.passingShots.length-1;i>=0;i--){
+    const p=m.passingShots[i]!;
+    flyShot(p,m.level.paths[m.route],m.distance,time);
+    if(p.depth<behindCamera || p.depth>farShot || time>p.arrival+2) m.passingShots.splice(i,1);
+  }
+  for(let i=m.passingEnemies.length-1;i>=0;i--){
+    const e=m.passingEnemies[i]!;
+    e.depth-=travel;
+    if(e.depth<behindCamera) m.passingEnemies.splice(i,1);
+  }
+  if(m.passedWall && m.passedWall.distance-m.distance<behindCamera) m.passedWall=undefined;
 }
 
 function simulate(m:Mission,controls:Controls) {
@@ -422,8 +470,9 @@ function simulate(m:Mission,controls:Controls) {
   f.elapsed=t;
   const oldDistance=m.distance;
   m.distance=distanceAt(t);
+  movePastPilot(m,m.distance-oldDistance);
   for(const b of m.bursts) b.depth-=(m.distance-oldDistance)*(b.kind==='wreck'?.14:.38);
-  m.bursts=m.bursts.filter(b=>t-b.at<(b.kind==='wreck'?1.6:.64) && b.depth>-6);
+  m.bursts=m.bursts.filter(b=>t-b.at<(b.kind==='wreck'?1.6:.64) && b.depth>behindCamera);
   if(m.state==='finishing'){
     if(t>=m.finishAt) {
       m.state='victory';
@@ -440,6 +489,7 @@ function simulate(m:Mission,controls:Controls) {
 
   if(m.sector<4 && t>=(m.sector+1)*sectorTime) enterSector(m);
   if(t>=m.warpAt){
+    m.passingShots.length=m.passingEnemies.length=0;
     m.bursts.length=0;
     m.phase++;
     m.cues.push('warp');
@@ -453,6 +503,7 @@ function simulate(m:Mission,controls:Controls) {
   }
   const wall=m.level.walls[m.route][m.nextWall];
   if(wall && t>=wall.time) {
+    m.passedWall=wall;
     if(!safe(wall,f.x,f.y)) hurt(m,2,true);
     else m.points+=100;
     m.nextWall++;
@@ -463,14 +514,19 @@ function simulate(m:Mission,controls:Controls) {
   if(m.ticks===Math.round(3.6*tickRate) && m.level.id===0) radio(m,'通常弾はShiftで回避できるよ。',1.65);
   if(m.ticks===Math.round(12.05*tickRate)) radio(m,'左は'+m.level.branches.coast+'。右は'+m.level.branches.ridge+'だよ。',2.95);
   if(m.ticks===Math.round(27.2*tickRate)) radio(m,'リングに入れば機体を修復できるよ。',2.8);
-  if(m.ticks===Math.round(57.7*tickRate)) radio(m,'敵がゲートに入った。追いかけよう！',2.25);
+  if(m.ticks===Math.round(9*tickRate)) radio(m,'この時代に残るならリングの外を飛んで！',2.8);
+  if(m.ticks===Math.round(57.7*tickRate)) radio(m,'この先に中ボスがいるよ。',2.25);
 
   for(const e of m.enemies){
     if(e.pattern==='boss') flyBoss(m,e);
     else flyDrone(m,e);
     if(m.state!=='running') return;
   }
-  m.enemies=m.enemies.filter(e=>e.depth>0 && Math.abs(e.x)<17 && (e.hp>0 || e.pattern==='boss'));
+  m.enemies=m.enemies.filter(e=>{
+    if(e.hp<=0 && e.pattern!=='boss') return false;
+    if(e.depth<=0) m.passingEnemies.push(e);
+    return e.depth>0 && Math.abs(e.x)<17;
+  });
   if(controls.fire && m.ticks>=m.nextShot && !Number.isFinite(m.warpAt)) fire(m);
   moveShots(m);
 }

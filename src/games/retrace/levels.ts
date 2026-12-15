@@ -121,7 +121,12 @@ export function eraAt(level:Level,sector:number,phase=0) {
   return sector===4 ? level.boss.eras[phase]! : level.eras[sector]!;
 }
 
-export function area(level:Level,sector:number,route:Route) {
+export function area(level:Level,sector:number,route:Route,era=eraAt(level,sector)) {
+  if(sector<4 && era!==level.eras[sector]){
+    if(sector===1) return level.branches[route];
+    return [['赤岩海岸','海岸線','港湾都市'],['氷河の谷','発電所','水没した発電所'],
+      ['クレーター','月面調査基地','月面採掘区']][level.id]![era]!;
+  }
   const name=level.sectors[sector]!;
   return typeof name==='string'?name:name[route];
 }

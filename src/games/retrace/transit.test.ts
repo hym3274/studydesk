@@ -3,9 +3,45 @@ import { initial, years } from './flight';
 import { levels } from './levels';
 import { advance, boss, createMission, tickRate } from './mission';
 import { demonstration } from './demo';
+import { distanceAt, sectorTime } from './course';
 import { beginTransit, dateAt, destination } from './transit';
 
 describe('時代転移',()=>{
+  for(const level of levels) it(level.name+' の通常リングを通る・外す全16通りで時代と再開地点が一致する',()=>{
+    for(let mask=0;mask<16;mask++){
+      let m=createMission({stage:level.id});
+      for(let sector=0;sector<4;sector++){
+        const t=(sector+1)*sectorTime-1/tickRate;
+        m.ticks=Math.round(t*tickRate);
+        m.pilot.elapsed=t;
+        m.distance=distanceAt(t);
+        const hit=!!(mask & (1<<sector)),before=m.pilot.era;
+        const preview=destination(m.pilot,m,'ridge');
+        expect(preview.era).not.toBe(before);
+        m.pilot.x=hit?preview.x:sector===0?0:preview.x>0?-7:7;
+        m.pilot.y=preview.y;
+        advance(m,1,{dx:0,dy:0,fire:false,roll:false});
+        expect(m.sector).toBe(sector+1);
+        expect(m.pilot.era).toBe(hit?preview.era:before);
+        expect(m.cues.includes('gate')).toBe(hit);
+        expect(m.lastWarp===m.pilot.elapsed).toBe(hit);
+        const retry=createMission(m.checkpoint);
+        expect(retry.pilot.era).toBe(m.pilot.era);
+        m=retry;
+      }
+      expect(boss(m)).toBeDefined();
+      const eras=new Set([m.pilot.era]);
+      const fly=demonstration('ridge');
+      for(let phase=1;phase<=2;phase++){
+        const next=destination(m.pilot,m).era;
+        advance(m,60*tickRate,fly,true);
+        expect(m.phase).toBe(phase);
+        expect(m.pilot.era).toBe(next);
+        eras.add(next);
+      }
+      expect(eras.size).toBe(3);
+    }
+  });
   for(const level of levels) it(level.name+' では全6回とも同じ場所で別の年代に移り、中ボスは2回逃げる',()=>{
     const m=createMission({stage:level.id});
     const fly=demonstration('coast');

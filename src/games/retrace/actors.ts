@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { halo, place, plate, Batch, randomSequence } from './geometry';
-import { escapeDepth, sweepRadius, type Hostile, type Mission } from './mission';
+import { escapeDepth, farShot, sweepDuration, sweepRadius, type Hostile, type Mission } from './mission';
 import type { Track } from './track';
 import { forkX, type Point } from './course';
 import { ring } from './models';
@@ -164,9 +164,9 @@ function sweepField() {
   const group=new T.Group();
   const panel=new T.MeshBasicMaterial({color:0xff154d,transparent:true,depthWrite:false,side:T.DoubleSide,fog:false});
   place(group,new T.BoxGeometry(sweepRadius*2,25,39),panel);
-  const edges=new T.MeshBasicMaterial({color:0xff1a41,fog:false});
+  const edges=new T.MeshBasicMaterial({color:0xff1a41,fog:false,transparent:true,depthWrite:false});
   for(const s of sides) place(group,new T.BoxGeometry(.09,22,.08),edges,sweepRadius*s,0,18);
-  return {group,panel};
+  return {group,panel,edges};
 }
 
 // Keep draw objects alive across waves and era changes. Hidden slots never render.
@@ -185,7 +185,7 @@ export function actors(glow:T.Texture) {
   function update(track:Track,m:Mission){
     const time=m.pilot.elapsed;
     for(const list of enemies.values()) for(const item of list) item.group.visible=false;
-    for(const e of m.enemies){
+    for(const listToDraw of [m.enemies,m.passingEnemies]) for(const e of listToDraw){
       if(e.pattern==='boss' && e.depth>escapeDepth(m)) continue;
       const kind=e.pattern==='boss'?m.level.field:e.pattern;
       let list=enemies.get(kind);
@@ -200,7 +200,7 @@ export function actors(glow:T.Texture) {
       item.update(e,m);
     }
     let n=0,k=0;
-    for(const shot of m.shots) {
+    for(const listToDraw of [m.shots,m.passingShots]) for(const shot of listToDraw) {
       const pool=shot.friendly?bolts:pulses;
       const index=shot.friendly?n++:k++;
       if(index===pool.length) {
@@ -211,9 +211,13 @@ export function actors(glow:T.Texture) {
       const mesh=pool[index]!;
       position(track,mesh,shot);
       if(shot.friendly) {
+        mesh.scale.setScalar(1-T.MathUtils.smoothstep(shot.depth,120,farShot));
         mesh.rotation.set(Math.atan2(shot.vy,Math.hypot(shot.vx,shot.vz)),
           Math.atan2(-shot.vx,shot.vz),0,'YXZ');
-      } else mesh.scale.setScalar(1+.13*Math.sin(time*22));
+      } else {
+        const fade=1-T.MathUtils.smoothstep(time-shot.arrival,1.5,2);
+        mesh.scale.setScalar((1+.13*Math.sin(time*22))*fade);
+      }
     }
     for(let j=n;j<bolts.length;j++) bolts[j]!.visible=false;
     for(let j=k;j<pulses.length;j++) pulses[j]!.visible=false;
@@ -233,7 +237,9 @@ export function actors(glow:T.Texture) {
     if(band){
       position(track,sweep.group,{x:band.vertical?band.center:0,y:band.vertical?7:band.center,depth:15},
         band.vertical?0:Math.PI/2);
-      sweep.panel.opacity=band.fired?.53:.12+.07*Math.sin(time*28);
+      const fade=1-T.MathUtils.smoothstep(time-band.fireAt,.1,sweepDuration);
+      sweep.panel.opacity=band.fired?.53*fade:.12+.07*Math.sin(time*28);
+      sweep.edges.opacity=fade;
     }
     const remaining=m.warpAt-time;
     portal.visible=Number.isFinite(remaining) && remaining>=0;
