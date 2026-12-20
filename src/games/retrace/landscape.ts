@@ -182,7 +182,7 @@ function islands() {
 
 // Windows stay attached to their building as each stretch of the harbour moves.
 // Facades use local position, so adjacent blocks need no shared texture atlas.
-function glassFacade() {
+export function glassFacade() {
   const glass = new T.MeshStandardMaterial({vertexColors:true,metalness:.52,roughness:.31});
   glass.onBeforeCompile=shader=>{
     shader.vertexShader='varying vec3 facade;\n'+shader.vertexShader.replace(
@@ -235,6 +235,9 @@ function port() {
   const tile=new T.Group();
   const concrete=new Batch(), glass=new Batch(), lights=new Batch();
   const amber=0xff8c34, ice=0x54d9ff, navy=0x263442, alloy=0x65788b;
+  // The two non-interactive views fly along the mouth of the bay.
+  // Reuse the entire western bank without adding draw calls to the course.
+  const westernBank=new Map<Batch,number>();
   for(const s of [-1,1]) {
     for(let i=0;i<5;i++){
       const {x,z,width,h}=shoreline(s,i);
@@ -301,6 +304,7 @@ function port() {
       concrete.box(navy,s*19,8,z,3.4,.6,10);
       lights.box(ice,s*17.28,8.08,z,.08,.08,10);
     }
+    if(s<0) for(const b of [concrete,glass,lights])westernBank.set(b,b.vertexCount);
   }
 
   const overpass=new Batch(), lamps=new Batch();
@@ -338,8 +342,16 @@ function port() {
   const neon=new T.MeshBasicMaterial({vertexColors:true,color:new T.Color(3,3,3)});
   bridge.name='bridge';
   bridge.add(overpass.mesh(support.material),lamps.mesh(neon));
-  tile.add(support,buildings,lights.mesh(neon),bridge);
-  return {tile, animate:(group:T.Group,time:number,climbing:boolean)=>{
+  const strips=lights.mesh(neon);
+  tile.add(support,buildings,strips,bridge);
+  let bay=false;
+  return {tile, animate:(group:T.Group,time:number,climbing:boolean,panorama=false)=>{
+    if(bay!==panorama){
+      bay=panorama;
+      support.geometry.setDrawRange(0,bay?westernBank.get(concrete)!:Infinity);
+      buildings.geometry.setDrawRange(0,bay?westernBank.get(glass)!:Infinity);
+      strips.geometry.setDrawRange(0,bay?westernBank.get(lights)!:Infinity);
+    }
     for(const section of group.children){
       const span=section.getObjectByName('bridge')!;
       span.visible=!climbing;
@@ -360,11 +372,11 @@ export function landscape(era:number,field:Field) {
     section.position.z=i*tileLength;
     root.add(section);
   }
-  return {root, update(time:number, distance:number,climbing=false){
+  return {root, update(time:number, distance:number,climbing=false,panorama=false){
     root.position.z=distance%tileLength;
     // The trailing tile is wholly behind the camera once its widest structures
     // have passed. Skip its geometry and shadows for the rest of the cycle.
     root.children[2]!.visible=root.position.z<58;
-    animate(root,time,climbing);
+    animate(root,time,climbing,panorama);
   }};
 }

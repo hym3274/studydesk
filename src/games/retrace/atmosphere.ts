@@ -26,8 +26,9 @@ const daytime = `
   c=mix(c,vec3(.035,.39,.9),smoothstep(.20,.60,d.y));
   vec2 p=d.xz/max(.028,d.y)*1.72+vec2(time*.068,0.);
   float f=noiseAt(p)+.42*noiseAt(p*3.)+.14*noiseAt(p*7.);
-  c=mix(c,vec3(.77,.95,1.),smoothstep(.925,.959,f));
-  c=mix(c,vec3(.998,1.,.96),smoothstep(.978,1.02,f));
+  float cover=smoothstep(.032,.114,d.y);
+  c=mix(c,vec3(.77,.95,1.),smoothstep(.925,.959,f)*cover);
+  c=mix(c,vec3(.998,1.,.96),smoothstep(.978,1.02,f)*cover);
   float a=length(d-vec3(-.38,.32,-.868));
   c+=vec3(.4,.23,.01)*max(0.,1.-a*2.8);
   if(a<.069) c=vec3(1.,1.,.83);
@@ -35,7 +36,7 @@ const daytime = `
 `;
 
 const twilight = `
-  vec3 sun=normalize(vec3(.119,.105,-1.));
+  vec3 sun=normalize(solar);
   float a=max(0.,dot(d,sun));
   float y=max(d.y,0.);
   vec3 c=mix(vec3(.96,.48,.27),vec3(.27,.43,.64),smoothstep(.01,.255,y));
@@ -93,7 +94,7 @@ const harbour = `
   float fresnel=.27+.73*pow(clamp(1.-eye.y-n.y*.12,0.,1.),3.);
   vec3 c=mix(vec3(.014,.053,.084),mirror,fresnel);
   vec3 normal=normalize(vec3(n.x*.26,1.,n.y*.4));
-  vec3 light=normalize(vec3(.119,.105,-1.));
+  vec3 light=normalize(solar);
   float spec=max(0.,dot(reflect(-eye,normal),light));
   c+=vec3(1.,.53,.21)*(1.7*pow(spec,610.)+.14*pow(spec,24.));
   float crest=smoothstep(.29,.82,n.y+n.x*.34);
@@ -108,6 +109,7 @@ const harbour = `
 const noiseGLSL = `
   uniform float time;
   uniform sampler2D grain;
+  uniform vec3 solar;
   varying vec3 pos;
   varying vec4 screen;
   float hash(vec2 p){ return fract(sin(dot(p,vec2(113.27,57.13)))*179.91); }
@@ -137,7 +139,7 @@ export function noiseTexture(){
 export function atmosphere(era:number, reflection:T.Texture,field:Field) {
   const uniforms={
     time:{value:0}, grain:{value:noiseTexture()}, reflection:{value:reflection},
-    offset:{value:0}, plane:{value:new T.Vector2()}
+    offset:{value:0}, plane:{value:new T.Vector2()}, solar:{value:new T.Vector3(.119,.105,-1)}
   };
   const moon=field==='moon', polar=field==='polar';
   const peaks=era===2?horizon(field,uniforms.grain.value):undefined;
@@ -178,6 +180,8 @@ export function atmosphere(era:number, reflection:T.Texture,field:Field) {
           ${reflecting?'pos.y+=.059*sin((pos.z-offset)*.86+time+pos.x)+.035*cos(pos.x*1.7-time);':''}
           screen=projectionMatrix*modelViewMatrix*vec4(pos,1.);
           gl_Position=screen;
+          // Eye-to-ground distance uses the displaced lunar floor below y=0.
+          ${moon?'pos=(modelMatrix*vec4(pos,1.)).xyz;':''}
         }`,
       fragmentShader:noiseGLSL+`
         uniform sampler2D reflection;
@@ -193,7 +197,7 @@ export function atmosphere(era:number, reflection:T.Texture,field:Field) {
     }));
   sea.renderOrder=2;
   if(moon) sea.position.y=-16;
-  return {sky,sea,peaks,globe:spaceGlobe?.globe,update(time:number,distance:number,x:number){
+  return {sky,sea,peaks,solar:uniforms.solar.value,globe:spaceGlobe?.globe,update(time:number,distance:number,x:number){
     spaceGlobe?.update(time);
     if(peaks) peaks.position.x=x*.62;
     uniforms.time.value=time;

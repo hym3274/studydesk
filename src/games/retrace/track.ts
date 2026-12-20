@@ -17,7 +17,7 @@ export class Track {
   private readonly lookup={value:this.lut};
   private readonly offset={value:0};
   private readonly depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
-  private readonly bent=new Set<T.Material>();
+  private readonly bent=new WeakSet<T.Material>();
   private start=-Infinity;
 
   constructor(){

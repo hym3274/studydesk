@@ -1,5 +1,7 @@
 # Desk
 
+RE:TRACE は全18ステージのフライトシューティングです。[ダウンロード版の説明](docs/DOWNLOAD.md) と [操作方法・検証結果](docs/RETRACE-VERIFICATION.md) を掲載しています。
+
 オセロを追加しました。`#/tools/02` がタイトル、`#/tools/02/match` が2人対戦です。
 将棋と同じNeutralのUI・ぼかし背景・未終了対局の再開メニューを使い、タイトルだけ同梱Dela Gothic Oneを使用します。
 提供された緑の盤画像を `src/assets/table.png` に同梱。石はCSSで描画します。

@@ -1,7 +1,23 @@
-export const years = ['199X','204X','2187'];
+import type { Mission } from './mission';
+
+export const years = ['1997','2047','2187'];
 const course = [[0,7],[-5,10],[5,5],[3,11],[-6,4],[0,8]] as const;
 export const radius = 3.25;
 export const interval = 5;
+// The final dive starts only when the surveillance craft emerges from the
+// second chase gate, however long the player has spent on either shield.
+export function descentAge(m?:Mission){
+  return m?.level.id===11 && m.phase===2?Math.max(0,m.pilot.elapsed-m.phaseAt):0;
+}
+
+// Entry is a presentation cue only. The same envelope drives the exhaust,
+// cockpit shake, lower edge of the HUD and the engine, with no heat penalty.
+export function reentryHeat(m?:Mission){
+  if(m?.level.id!==11)return 0;
+  const heat=(age:number,width:number)=>Math.max(0,1-(age/width)**2)**2;
+  const t=m.pilot.elapsed;
+  return (m.route==='coast'?.55*heat(t-23,8):0)+.28*heat(t-54,10)+heat(descentAge(m)-3,3);
+}
 // Four bars per leg at 192 BPM. Integrate the launch impulse analytically so the
 // world and the ring cover the same ground, including on slow frames.
 export const speed = 54;

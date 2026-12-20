@@ -1,16 +1,19 @@
 import * as T from 'three';
-import { halo, place, plate, Batch, randomSequence } from './geometry';
-import { escapeDepth, farShot, sweepDuration, sweepRadius, type Hostile, type Mission } from './mission';
+import { disposeTree, halo, place, plate, Batch, randomSequence } from './geometry';
+import { escapeDepth, farShot, sweepDuration, type Hostile, type Mission } from './mission';
 import type { Track } from './track';
 import { forkX, type Point } from './course';
 import { ring } from './models';
+import { dangerField } from './danger';
+import type { ShotStyle } from './barrage';
 import { carrier, fragment, guardian } from './hostiles';
-import type { Field } from './levels';
+import { isClassic, type Field } from './levels';
+import { fleetCraft } from './fleet';
 
 const armor=0x25213e, accent=0xff383c, trim=0x754481, hot=0xffca6a;
 const sides=[-1,1];
 
-function buildEnemy(kind:Hostile['pattern'], glow:T.Texture, field:Field) {
+export function buildEnemy(kind:Hostile['pattern'], glow:T.Texture, field:Field) {
   if(kind==='rock') return fragment(glow);
   if(kind==='boss' && field==='polar') return guardian(glow);
   if(kind==='boss' && field==='moon') return carrier(glow);
@@ -108,21 +111,37 @@ function buildEnemy(kind:Hostile['pattern'], glow:T.Texture, field:Field) {
   }};
 }
 
-function projectile(friendly:boolean,glow:T.Texture) {
-  const group=new T.Group();
-  const color=new T.MeshBasicMaterial({color:friendly?0x7bffff:0xff1c63,fog:false});
-  const hotCore=new T.MeshBasicMaterial({color:0xfffbd2,fog:false});
-  if(friendly){
+type Visual='bolt'|ShotStyle;
+const tint={bolt:0x7bffff,pulse:0xff1c63,fan:0xff4e22,burst:0xffac24,orbit:0xf944ff,trace:0xff4231};
+function projectile(style:Visual,glow:T.Texture) {
+  const group=new T.Group(),parts=new Batch();
+  const color=tint[style],hot=0xfffbd2;
+  if(style==='bolt'){
     for(const s of sides){
-      place(group,new T.CylinderGeometry(.064,.102,3.6,5).rotateX(Math.PI/2),color,s*.45,0,0);
-      place(group,new T.SphereGeometry(.126,6,4),hotCore,s*.45,0,-1.72);
+      parts.add(new T.CylinderGeometry(.064,.102,3.6,5).rotateX(Math.PI/2),color,s*.45,0,0);
+      parts.add(new T.SphereGeometry(.126,6,4),hot,s*.45,0,-1.72);
     }
-  } else {
-    place(group,new T.OctahedronGeometry(.51),color);
-    place(group,new T.SphereGeometry(.272,8,6),hotCore,0,0,.33);
-    place(group,new T.TorusGeometry(.59,.054,4,16),color);
-    halo(group,glow,0xff1445,2.6,2.6,0,0,.65);
+  }else{
+    if(style==='trace'){
+      parts.add(new T.ConeGeometry(.36,1.44,6).rotateX(Math.PI/2),hot,0,0,.03);
+      for(const s of sides){
+        parts.add(new T.BoxGeometry(.9,.12,.32).rotateY(-s*.56),color,s*.58,0,-.65);
+        parts.add(new T.CylinderGeometry(.095,.012,2.7,4).rotateX(Math.PI/2),color,s*.18,0,-1.72);
+      }
+    }else if(style==='burst'){
+      parts.add(new T.OctahedronGeometry(.46).scale(.84,.84,2.3),color,0,0,-.48);
+      parts.add(new T.TorusGeometry(.42,.073,4,8),color,0,0,0);
+    }else if(style==='orbit'){
+      parts.add(new T.TorusGeometry(.61,.127,5,16),color,0,0,0);
+      parts.add(new T.TorusGeometry(.87,.04,4,16,Math.PI*1.4),hot,0,0,0);
+    }else{
+      parts.add(new T.OctahedronGeometry(.51),color,0,0,0);
+      parts.add(new T.TorusGeometry(.59,.069,4,style==='fan'?4:16),color,0,0,0);
+    }
+    parts.add(new T.SphereGeometry(.272,8,6),hot,0,0,.33);
+    halo(group,glow,color,2.6,2.6,0,0,.65);
   }
+  group.add(parts.mesh(new T.MeshBasicMaterial({vertexColors:true,fog:false})));
   return group;
 }
 
@@ -160,23 +179,40 @@ function debris(glow:T.Texture) {
   }};
 }
 
-function sweepField() {
-  const group=new T.Group();
-  const panel=new T.MeshBasicMaterial({color:0xff154d,transparent:true,depthWrite:false,side:T.DoubleSide,fog:false});
-  place(group,new T.BoxGeometry(sweepRadius*2,25,39),panel);
-  const edges=new T.MeshBasicMaterial({color:0xff1a41,fog:false,transparent:true,depthWrite:false});
-  for(const s of sides) place(group,new T.BoxGeometry(.09,22,.08),edges,sweepRadius*s,0,18);
-  return {group,panel,edges};
+// The stolen generator is a prop, never a target. It links the paired
+// portals on the lunar launch path, then climbs away before the player passes.
+function capturedEmitter(glow:T.Texture){
+  const group=new T.Group(),body=new Batch(),flare=new T.Group(),links=new T.Group();
+  for(const s of sides){
+    body.add(new T.BoxGeometry(3.6,.86,2.5).rotateZ(.48*s),0xd9d9de,s*2.4,0,0);
+    body.box(0x2f3651,2.2*s,.13,.84,.63,.76,3.65);
+    body.box(0xd6451c,2.2*s,.13,2.71,.43,.45,.26);
+    const beam=new T.MeshBasicMaterial({color:0xffb547,transparent:true,opacity:.78,depthWrite:false,blending:T.AdditiveBlending});
+    place(links,new T.CylinderGeometry(.037,.16,5.9,6).rotateZ(s*.667),beam,s*1.85,-2.6,0);
+  }
+  body.add(new T.OctahedronGeometry(1.56).scale(1.27,.7,1.82),0x29374a,0,.1,0);
+  halo(flare,glow,0xff4f20,13,9,0,-.6,1.6);
+  place(flare,new T.TorusGeometry(1.16,.122,6,10),new T.MeshBasicMaterial({color:0xffbc3b}),0,-.66,1);
+  group.add(body.mesh(new T.MeshStandardMaterial({vertexColors:true})),flare,links);
+  return {group,update(depth:number){
+    const lift=1-T.MathUtils.smoothstep(depth,18,54);
+    links.visible=depth>=52;
+    flare.rotation.z=depth*.035;
+    flare.scale.setScalar(1+Math.sin(depth*.21)*.17);
+    return 6.8+lift*19;
+  }};
 }
 
 // Keep draw objects alive across waves and era changes. Hidden slots never render.
 export function actors(glow:T.Texture) {
   const root=new T.Group();
-  const sweep=sweepField();
+  const sweep=dangerField();
+  let emitter:ReturnType<typeof capturedEmitter>|undefined;
   const portal=ring(2,glow);
-  root.add(sweep.group,portal);
+  root.add(sweep.mesh,portal);
   const enemies=new Map<string,ReturnType<typeof buildEnemy>[]>();
-  const pulses:T.Group[]=[], bolts:T.Group[]=[], bursts:ReturnType<typeof debris>[]=[];
+  const bursts:ReturnType<typeof debris>[]=[];
+  const shots=new Map<Visual,{template:T.Group;items:T.Group[];used:number}>();
   function position(track:Track,group:T.Group,p:Point,angle=0){
     group.visible=true;
     track.position(group.position,p);
@@ -184,32 +220,40 @@ export function actors(glow:T.Texture) {
   }
   function update(track:Track,m:Mission){
     const time=m.pilot.elapsed;
+    if(emitter)emitter.group.visible=false;
     for(const list of enemies.values()) for(const item of list) item.group.visible=false;
     for(const listToDraw of [m.enemies,m.passingEnemies]) for(const e of listToDraw){
       if(e.pattern==='boss' && e.depth>escapeDepth(m)) continue;
-      const kind=e.pattern==='boss'?m.level.field:e.pattern;
+      const id=m.level.id;
+      const custom=e.pattern==='boss'?!isClassic(id):id>=10&&e.pattern!=='rock';
+      const kind=e.pattern==='boss'?'boss'+id:(custom?'gaia:':'')+e.pattern;
       let list=enemies.get(kind);
       if(!list) {list=[];enemies.set(kind,list);}
       let item=list.find(v=>!v.group.visible);
       if(!item){
-        item=buildEnemy(e.pattern,glow,m.level.field);
+        item=custom?fleetCraft(id,e.pattern,glow):buildEnemy(e.pattern,glow,m.level.field);
         list.push(item);
         root.add(item.group);
       }
       position(track,item.group,e,e.bank);
       item.update(e,m);
     }
-    let n=0,k=0;
+    for(const pool of shots.values()) pool.used=0;
     for(const listToDraw of [m.shots,m.passingShots]) for(const shot of listToDraw) {
-      const pool=shot.friendly?bolts:pulses;
-      const index=shot.friendly?n++:k++;
-      if(index===pool.length) {
-        const craft=projectile(shot.friendly,glow);
-        pool.push(craft);
+      const style=shot.friendly?'bolt':shot.style??'pulse';
+      let pool=shots.get(style);
+      if(!pool){
+        pool={template:projectile(style,glow),items:[],used:0};
+        shots.set(style,pool);
+      }
+      const index=pool.used++;
+      if(index===pool.items.length){
+        const craft=index===0?pool.template:pool.template.clone();
+        pool.items.push(craft);
         root.add(craft);
       }
-      const mesh=pool[index]!;
-      position(track,mesh,shot);
+      const mesh=pool.items[index]!;
+      position(track,mesh,shot,style==='orbit'?time*6:0);
       if(shot.friendly) {
         mesh.scale.setScalar(1-T.MathUtils.smoothstep(shot.depth,120,farShot));
         mesh.rotation.set(Math.atan2(shot.vy,Math.hypot(shot.vx,shot.vz)),
@@ -219,8 +263,9 @@ export function actors(glow:T.Texture) {
         mesh.scale.setScalar((1+.13*Math.sin(time*22))*fade);
       }
     }
-    for(let j=n;j<bolts.length;j++) bolts[j]!.visible=false;
-    for(let j=k;j<pulses.length;j++) pulses[j]!.visible=false;
+    for(const pool of shots.values()){
+      for(let i=pool.used;i<pool.items.length;i++) pool.items[i]!.visible=false;
+    }
     for(let j=0;j<m.bursts.length;j++){
       if(j===bursts.length){
         const fx=debris(glow);
@@ -232,17 +277,9 @@ export function actors(glow:T.Texture) {
       item.update(b,time);
     }
     for(let j=m.bursts.length;j<bursts.length;j++) bursts[j]!.group.visible=false;
-    const band=m.sweep;
-    sweep.group.visible=!!band;
-    if(band){
-      position(track,sweep.group,{x:band.vertical?band.center:0,y:band.vertical?7:band.center,depth:15},
-        band.vertical?0:Math.PI/2);
-      const fade=1-T.MathUtils.smoothstep(time-band.fireAt,.1,sweepDuration);
-      sweep.panel.opacity=band.fired?.53*fade:.12+.07*Math.sin(time*28);
-      sweep.edges.opacity=fade;
-    }
+    sweep.update(track,m.sweep,time,sweepDuration);
     const remaining=m.warpAt-time;
-    portal.visible=Number.isFinite(remaining) && remaining>=0;
+    portal.visible=m.level.id!==17 && Number.isFinite(remaining) && remaining>=0;
     if(portal.visible){
       position(track,portal,{x:0,y:7,depth:escapeDepth(m)},time*1.6);
       portal.scale.setScalar(4.25);
@@ -253,6 +290,24 @@ export function actors(glow:T.Texture) {
   function fork(secondary:T.Group,track:Track,m:Mission,p:Point){
     secondary.visible=m.sector===0 && p.depth<160;
     if(secondary.visible) position(track,secondary,{...p,x:p.x<0?forkX:-forkX},-m.pilot.elapsed*.53);
+    if(m.level.id===10 && secondary.visible && p.depth>12){
+      if(!emitter){emitter=capturedEmitter(glow);root.add(emitter.group);}
+      position(track,emitter.group,{...p,x:0,y:p.y+emitter.update(p.depth)});
+    }
   }
-  return {root,update,fork};
+  // Drones, rounds and bursts are pooled across missions. Bosses are
+  // specific to one chapter, so do not keep every defeated hull alive.
+  function prepare(stage:number){
+    for(const [key,list] of enemies){
+      if(key.startsWith('boss') && key!=='boss'+stage){
+        list.forEach(item=>disposeTree(item.group));
+        enemies.delete(key);
+      }
+    }
+    if(emitter && stage!==10){
+      disposeTree(emitter.group);
+      emitter=undefined;
+    }
+  }
+  return {root,update,fork,prepare};
 }

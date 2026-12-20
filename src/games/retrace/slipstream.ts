@@ -59,7 +59,9 @@ export function slipstream(era:number) {
     const path=Array.from({length:samples},()=>new T.Vector3());
     const tip=new T.Vector3(), last=new T.Vector3();
     let previous=-1, cursor=0;
-    return (ship:T.Group,distance:number,intensity:number)=>{
+    const cold=ribbon.material.color.clone(),hot=new T.Color(0xff7b27);
+    return (ship:T.Group,distance:number,intensity:number,heat:number)=>{
+      ribbon.material.color.lerpColors(cold,hot,heat);
       tip.copy(anchor).applyMatrix4(ship.matrix);
       const delta=distance-previous;
       if(previous<0 || delta<0 || delta>14){
@@ -79,7 +81,7 @@ export function slipstream(era:number) {
         const p=i===0?tip:path[i-1]!;
         const z=p.z+(i===0?0:distance-cursor+(i-1)*.56);
         const fade=1-i/samples;
-        const width=(.028+intensity*.055)*(2-fade);
+        const width=(.028+intensity*.055+heat*.24)*(2-fade);
         vertices.setXYZ(2*i,p.x-width,p.y,z);
         vertices.setXYZ(2*i+1,p.x+width,p.y,z);
         const alpha=(.34+intensity*.55)*fade*fade;
@@ -89,12 +91,12 @@ export function slipstream(era:number) {
     };
   });
 
-  return { group, beacons, update(ship:T.Group,f:Flight,distance:number,boost:number) {
-    const intensity=Math.min(1,boost+.48*Math.abs(f.roll)+.6*Math.abs(f.pitch));
+  return { group, beacons, update(ship:T.Group,f:Flight,distance:number,boost:number,heat:number) {
+    const intensity=Math.min(1,boost+heat+.48*Math.abs(f.roll)+.6*Math.abs(f.pitch));
     beacons.position.z=distance%22;
     ship.updateMatrix();
     streaks.position.set(ship.position.x-f.x,ship.position.y-f.y,0);
-    for(const draw of tips) draw(ship,distance,intensity);
+    for(const draw of tips) draw(ship,distance,intensity,heat);
     for(let i=0;i<count;i++){
       const particle=seeds[i]!;
       const z=(distance+particle.depth)%60-49;
@@ -105,8 +107,8 @@ export function slipstream(era:number) {
       const alpha=(.44+.54*intensity)*fade;
       positions.setXYZ(i*2,x,y,z-length);
       positions.setXYZ(i*2+1,x,y,z);
-      colors.setXYZW(i*2,.5,.81,1,0);
-      colors.setXYZW(i*2+1,.83,1,1,alpha);
+      colors.setXYZW(i*2,.5+.5*heat,.81-.57*heat,1-.93*heat,0);
+      colors.setXYZW(i*2+1,.83+.45*heat,1-.43*heat,1-.86*heat,alpha);
     }
     positions.needsUpdate=colors.needsUpdate=true;
   }};

@@ -19,6 +19,10 @@ export function place(parent: T.Object3D, geometry: T.BufferGeometry, material: 
 // One draw per material, including all of the differently coloured building parts.
 export class Batch {
   private parts: T.BufferGeometry[] = [];
+  get empty(){ return this.parts.length===0; }
+  // All parts have been expanded into triangles by add(). This boundary
+  // remains valid when mergeGeometries concatenates the vertex attributes.
+  get vertexCount(){ return this.parts.reduce((n,g)=>n+g.getAttribute('position').count,0); }
 
   add(shape: T.BufferGeometry, color: number, x: number, y: number, z: number) {
     const g = shape.index ? shape.toNonIndexed() : shape;
@@ -70,4 +74,26 @@ export function halo(parent: T.Object3D, texture: T.Texture, color: number, widt
   sprite.scale.set(width, height, 1);
   sprite.position.set(x, y, z);
   parent.add(sprite);
+}
+
+// Release the buffers owned by a scene once, even when districts share
+// geometry across tiles. Sprite quads, glow and reflection maps are shared
+// by the whole renderer and live longer than an individual chapter.
+export function disposeTree(root:T.Object3D){
+  const materials=new Set<T.Material>(),buffers=new Set<T.BufferGeometry>(),ramps=new Set<T.Texture>();
+  root.traverse(obj=>{
+    if(obj instanceof T.Mesh||obj instanceof T.Line||obj instanceof T.Points||obj instanceof T.Sprite){
+      if(obj instanceof T.InstancedMesh)obj.dispose();
+      if(!(obj instanceof T.Sprite))buffers.add(obj.geometry);
+      if(Array.isArray(obj.material))obj.material.forEach(m=>materials.add(m));
+      else materials.add(obj.material);
+    }
+  });
+  buffers.forEach(g=>g.dispose());
+  materials.forEach(m=>{
+    if(m instanceof T.MeshToonMaterial && m.gradientMap)ramps.add(m.gradientMap);
+    m.dispose();
+  });
+  ramps.forEach(t=>t.dispose());
+  root.removeFromParent();
 }

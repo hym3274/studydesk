@@ -26,7 +26,7 @@ export function destination(f:Flight,m?:Mission,route:Route=m?.route??'coast',pr
   const gate=m?missionGate(m):target(f);
   const x=m?.sector===0?(route==='coast'?-forkX:forkX):gate?.x??0;
   const y=gate?.y??7;
-  const key=[field,sector,phase,route,era,m?'flight':f.passed].join('/');
+  const key=[m?.level.id,field,sector,phase,route,era,m?'flight':f.passed].join('/');
   return {field,sector,route,era,phase,time,distance,x,y,key};
 }
 
@@ -47,10 +47,8 @@ export function smooth(a:number,b:number,value:number) {
   return s*s*(3-2*s);
 }
 
-// The dial uses whole decades between the known dates. Keep the unknown launch
-// and arrival digits as X, just as they are shown during flight.
 export function dateAt(tr:Transit,p:number) {
-  const endpoints=[1990,2040,2187];
+  const endpoints=years.map(Number);
   if(p<=.21) return years[tr.from]!;
   if(p>=.75) return years[tr.to]!;
   const progress=smooth(.21,.75,p);

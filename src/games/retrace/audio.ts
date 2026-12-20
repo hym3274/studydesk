@@ -1,15 +1,19 @@
 import track from './flight.mp3';
 import pursuit from './pursuit.mp3';
-import { interval, motion, type Flight } from './flight';
+import finale from './finale.mp3';
+import home from './home.mp3';
+import { pulsePosition, type Core } from './core';
+import { interval, motion, reentryHeat, type Flight } from './flight';
 import { bossTime, sectorTime } from './course';
 import type { Cue, Mission } from './mission';
 import { approaching, type Transit } from './transit';
+import { shotOf, lineStart, type Sequence } from './story';
 
 // A mount owns the decoded masters. Pausing closes the live audio graph but
 // resuming does not have to read and decode the same local MP3 again.
 export type Masters=Map<string,Promise<AudioBuffer>>;
 const loop=2*sectorTime;
-export function score(start:number, muted:boolean, campaign:boolean, masters:Masters) {
+export function score(start:number, muted:boolean, campaign:boolean, masters:Masters, briefing=false, core?:Core) {
   const ctx = new AudioContext();
   const effects = ctx.createGain();
   const music=ctx.createGain();
@@ -18,8 +22,11 @@ export function score(start:number, muted:boolean, campaign:boolean, masters:Mas
   let source:AudioBufferSourceNode|undefined;
   let lastSeek=start;
   let sync=ctx.currentTime-start;
-  let song=campaign && start>=bossTime ? pursuit : track;
-  let running=true, crossing=false, elapsed=start;
+  const closing=core?.phase==='shutdown'||core?.phase==='clear';
+  let song=core?.phase==='heart'?finale:campaign && start>=bossTime ? pursuit : track;
+  let songOrigin=core?.phase==='heart'?start-core.age:0;
+  let homePlaying=false,disposed=false;
+  let running=true, crossing=false, elapsed=start, musicalLevel=.4;
   function load(url:string){
     let pending=masters.get(url);
     if(!pending){
@@ -39,21 +46,23 @@ export function score(start:number, muted:boolean, campaign:boolean, masters:Mas
     source.start(0,position);
     sync=ctx.currentTime-elapsed;
   }
-  function startSong(url:string){
+  function startSong(url:string,origin=0){
     song=url;
+    songOrigin=origin;
     void load(url).then(buffer=>{
-      if(running && !crossing && song===url) play(buffer,campaign?elapsed%loop:elapsed,campaign);
+      if(running && !crossing && song===url) play(buffer,campaign?(elapsed-songOrigin)%loop:elapsed,campaign);
     }).catch(()=>{ /* Engine and effects stay available if audio decoding failed. */ });
   }
   function mute(value:boolean) {
     muted=value;
-    music.gain.setTargetAtTime(value || crossing ? 0 : .4,ctx.currentTime,.018);
+    music.gain.setTargetAtTime(value || crossing ? 0 : musicalLevel,ctx.currentTime,.018);
     effects.gain.setTargetAtTime(value ? 0 : .64,ctx.currentTime,.018);
   }
   music.gain.value=muted?0:.4;
   effects.gain.value=muted?0:.64;
   mute(muted);
-  startSong(song);
+  if(briefing) void load(song).catch(()=>{});
+  else if(!closing)startSong(song,songOrigin);
   void ctx.resume().catch(()=>{});
 
   const noise = ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate);
@@ -133,6 +142,11 @@ export function score(start:number, muted:boolean, campaign:boolean, masters:Mas
       switch(cue){
         case 'fire': tone(1020,188,.105,.071,0,'triangle'); break;
         case 'pulse': tone(410,161,.25,.09); break;
+        case 'burst': tone(860,245,.108,.072,0,'triangle'); break;
+        case 'trace': tone(1070,560,.115,.076,0,'triangle');tone(360,132,.19,.04,.05);break;
+        case 'fan': tone(535,122,.32,.096); tone(704,161,.26,.04); break;
+        case 'orbit': tone(294,494,.22,.073); tone(440,659,.31,.045,.045); break;
+        case 'contact': tone(329,329,.27,.11); tone(247,247,.44,.13,.28); break;
         case 'hit': crackle(3000,.11,.13); break;
         case 'break': crackle(1700,.64,.42); tone(155,42,.45,.31); break;
         case 'hurt': crackle(2600,.42,.49); tone(212,62,.44,.15,0,'sawtooth'); break;
@@ -216,13 +230,132 @@ export function score(start:number, muted:boolean, campaign:boolean, masters:Mas
     tail.source.stop(t+left+.5);
     tone(94,365,.68,.16,Math.max(0,left-.45),'triangle');
   }
+  let line=-1,lastBeat='',ambientAt=-1,lastCut='',quiet=false;
+  function duck(amount:number){
+    if(amount===musicalLevel)return;
+    musicalLevel=amount;
+    music.gain.setTargetAtTime(muted||crossing?0:amount,ctx.currentTime,.23);
+  }
+  function birds(){
+    for(const delay of [0,.25,.38,1.23]){
+      tone(1730,3000,.17,.035,delay);
+      tone(2980,1910,.12,.024,delay+.09);
+    }
+    tone(136,119,2.1,.11,0,'triangle');
+  }
+  function moving(amount:number){
+    const t=ctx.currentTime;
+    rumble.gain.setTargetAtTime(.24*amount,t,.2);
+    air.gain.setTargetAtTime(.035*amount,t,.19);
+    engine.gain.setTargetAtTime(.088*amount,t,.15);
+    turbine.frequency.setTargetAtTime(94,t,.15);
+    pressure.gain.setTargetAtTime(0,t,.13);
+  }
+  function scene(s:Sequence) {
+    const cut=shotOf(s);
+    if(lastCut!==cut){
+      lastCut=cut;
+      const reprise=s.kind==='return' && (s.stage===13 ||
+        (s.stage===0 && cut!=='returnGate') ||
+        (s.stage===17 && cut!=='release' && cut!=='networkSafe'));
+      if(reprise!==homePlaying){
+        homePlaying=reprise;
+        if(reprise){
+          duck(.32);
+          void load(home).then(buffer=>{
+            if(homePlaying && !disposed)play(buffer,0,true);
+          }).catch(()=>{});
+        }else{
+          duck(0);source?.stop();
+        }
+      }
+      const still=['photo','archive','stairwell','refuge','report','identity','networkSafe','network','silence','reply','contact','logistics','operations','switchyard','match','daysLater','seedling','release'].includes(cut);
+      moving(still?0:cut==='storm'?1.8:.65);
+      if(cut==='lost'||cut==='storm'||cut==='interference'){
+        crackle(2400,1.34,.35);tone(66,41,1.7,.24,0,'triangle');
+      }else if(cut==='jump'||cut==='jumpHome'||cut==='lunarGate'){
+        gate(true,0);
+        if(cut==='jump')crackle(920,1.22,.33);
+      }else if(cut==='detour'){
+        crackle(1640,.32,.15);
+      }else if(cut==='sea'){
+        crackle(520,2.3,.22);tone(65,182,1.68,.19);
+      }
+      else if(cut==='switchyard'){
+        tone(49,99,2.6,.087,0,'triangle');
+      }else if(cut==='match'){
+        tone(381,387,.18,.052);tone(763,757,.16,.045,.13);
+      }else if(cut==='forest')birds();
+      else if(cut==='seedling'){
+        for(const at of [2.7,3.29,4.54])tone(718,445,.13,.023,at);
+      }
+      else if(cut==='refuge'){
+        for(const at of [.1,.42,1.35]){
+          tone(971,967,.48,.045,at);tone(1990,1920,.31,.033,at+.06);
+        }
+      }else if(cut==='alarm'||cut==='theft'){
+        for(const at of [0,.58])tone(480,760,.48,.12,at,'triangle');
+      }
+    }
+    if(s.elapsed<lineStart(s) || s.index===line)return;
+    line=s.index;
+    const who=s.lines[line]![0];
+    if(!who){
+      if(cut==='silence'||cut==='lost')crackle(1160,.45,.16);
+      return;
+    }
+    const incoming=who==='通信者'||who==='GAIA';
+    const hz=who==='GAIA'?165:incoming?277:who==='ナギ'?660:who==='ユイ'?554:494;
+    crackle(incoming?1060:2600,incoming?.19:.056,incoming?.089:.052);
+    tone(hz,hz,.08,.052,.03);
+    tone(hz*1.5,hz*1.5,.095,.04,.1);
+  }
+  function soundStage(m:Mission){
+    if(m.level.id===15 && m.pilot.elapsed<3){
+      duck(.055);
+      if(ambientAt<0){birds();ambientAt=m.pilot.elapsed;}
+    }else if(m.level.id===5 && m.pilot.era===2)duck(.125);
+    else if(!m.core)duck(.4);
+    if(!m.core)return;
+    const c=m.core,ending=c.phase==='shutdown'||c.phase==='clear';
+    const heart=c.phase==='heart';
+    if(c.phase==='reinforcement' && !masters.has(finale))void load(finale).catch(()=>{});
+    if(heart && song!==finale)startSong(finale,elapsed-c.age);
+    if(ending || c.phase==='entry'||c.phase==='reinforcement'||c.transit){
+      duck(ending?0:.085);
+      moving(ending?0:.46);
+    }else duck(.4);
+    if(ending && c.age>4.65)return;
+    const beat=(ending?'end':heart?'heart':'base')+Math.floor(pulsePosition(c));
+    if(beat===lastBeat)return;
+    lastBeat=beat;
+    const gain=ending?Math.max(.04,.62-c.age*.125):.4;
+    tone(97,35,.46,gain,0,'triangle');
+    tone(76,39,.37,gain*.69,.193,'triangle');
+    if(heart)tone(164.81,82.4,.31,.08,.224);
+  }
   return {
-    gate, mute, events, transfer,
+    gate, mute, events, transfer, scene,
+    panorama(){
+      quiet=true;
+      music.gain.setTargetAtTime(0,ctx.currentTime,.06);
+      crossing=true;source?.stop();moving(.9);
+    },
+    hold(value:boolean){
+      if(value) void ctx.suspend().catch(()=>{});
+      else void ctx.resume().catch(()=>{});
+    },
+    launch(){
+      line=-1;lastCut='';
+      startSong(song);
+    },
+    replay(){line=-1;lastCut='';duck(0);},
     arrive(f:Flight){
       elapsed=lastSeek=f.elapsed;
       crossing=false;
       mute(muted);
       startSong(campaign && elapsed>=bossTime?pursuit:track);
+      if(quiet){quiet=false;return;}
       gate(true,0);
       tone(164.81,55,.73,.37,0,'triangle');
     },
@@ -238,7 +371,7 @@ export function score(start:number, muted:boolean, campaign:boolean, masters:Mas
       const entering=Math.max(0,1-toGate/86);
       pressure.gain.setTargetAtTime(.22*entering**2,t,.05);
       intake.frequency.setTargetAtTime(64+136*entering**2,t,.05);
-      const drive=boost+.43*turn+.32*near;
+      const drive=boost+.43*turn+.32*near+.63*reentryHeat(m);
       turbine.frequency.setTargetAtTime(88+drive*66+6*f.era,t,.11);
       engine.gain.setTargetAtTime(.091+.044*drive,t,.09);
       rumble.gain.setTargetAtTime(.32+.42*drive,t,.08);
@@ -246,26 +379,26 @@ export function score(start:number, muted:boolean, campaign:boolean, masters:Mas
       air.cutoff.setTargetAtTime(780+drive*860+near*1600,t,.08);
       air.pan.setTargetAtTime(-f.roll,t,.08);
       // Correct an exceptional stall once, away from ordinary frame jitter.
-      if(campaign && elapsed>bossTime-sectorTime && !masters.has(pursuit)) void load(pursuit);
-      if(campaign && elapsed>=bossTime && song!==pursuit) startSong(pursuit);
+      if(campaign && elapsed>bossTime-sectorTime && !masters.has(pursuit)) void load(pursuit).catch(()=>{});
+      if(m)soundStage(m);
+      if(campaign && !m?.core && elapsed>=bossTime && song!==pursuit) startSong(pursuit);
       else if(source && elapsed-lastSeek>interval/4 && Math.abs(t-sync-elapsed)>.24){
-        startSong(song);
+        startSong(song,songOrigin);
         lastSeek=elapsed;
       }
     },
     finish(victory?:boolean){
       running=false;
       if(campaign || victory){
-        if(victory && source?.buffer) play(source.buffer,loop,false);
+        if(victory && source?.buffer && musicalLevel>0) play(source.buffer,loop,false);
         else source?.stop();
       }
       const t=ctx.currentTime;
       for(const v of [air,rumble,engine,pressure]) v.gain.setTargetAtTime(0,t,.09);
-      // Let the closing chord and final fly-by decay over the result.
-      for(const v of [air,rumble,engine,pressure]) v.source.stop(t+.75);
+      // Keep the engine nodes for the return film until the graph is disposed.
     },
     dispose(){
-      running=false;
+      running=false;disposed=true;
       source?.stop();
       void ctx.close();
     }

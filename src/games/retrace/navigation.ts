@@ -1,11 +1,11 @@
 import * as T from 'three';
 import type { Progress } from './progress';
-import { levels, type StageId, type Difficulty } from './levels';
+import { levels, stageNumber, type StageId, type Difficulty } from './levels';
 import { years } from './flight';
 import { smooth } from './transit';
 import { orbit } from './orbit';
 
-export type Command=StageId|'launch'|'back'|'difficulty';
+export type Command=StageId|'launch'|'back'|'difficulty'|'briefing'|'archive';
 export type Button={x:number;y:number;w:number;h:number;command:Command};
 const ice='#8de9ff',gold='#ffca63',ink='#041122',white='#f3faff';
 const tau=2*Math.PI;
@@ -13,27 +13,66 @@ const face='"Noto Sans JP",sans-serif';
 
 // The hit targets, route paths and celestial bodies share one coordinate
 // system even on a narrow screen or during the approach to a destination.
-export function chart(w:number,h:number,focus:number,zoom:number){
+export function chart(w:number,h:number,focus:number,zoom:number,page=0){
   const compact=w/h<1.18;
   const font=Math.min(w/25,h/32);
   const x=(n:number)=>w*(.5+(n-.5)*zoom+.027*(1-focus));
-  const radius=Math.min(.515*w,.674*h)*zoom;
-  const earth=new T.Vector2(x(.221),Math.min(.865*h,.49*h+radius*.68));
-  const moon=new T.Vector2(x(.795),h*.343);
+  const ground=page!==2 && page!==3;
   const margin=font*4.03;
-  moon.x=Math.min(moon.x,w-margin);
-  const nodes=[new T.Vector2(Math.max(x(.158),margin),Math.min(.555*h,earth.y-radius*.435)),
-    new T.Vector2(x(compact?.43:.399),earth.y-radius*.751),moon];
+  const dry=page>=4; // Show the damaged planet only after the STAGE 12 flyover.
+  const radius=(ground?Math.max(.594*w,.658*h):Math.min(.515*w,.674*h))*zoom;
+  const moonRadius=(page===3?Math.min(.33*w,Math.max(.226*h,.15*w)):
+    ground?Math.min(.083*h,.079*w):Math.min(.138*h,.122*w))*zoom;
+  const earth=new T.Vector2(x(.221),Math.min(.865*h,.49*h+radius*.68));
+  const moon=new T.Vector2(Math.min(x(.795),w-margin),h*.343);
+  const nodes:T.Vector2[]=[];
+  if(ground){
+    // The four ground chapters cross different parts of the globe. Move
+    // the camera, not the destination, when framing an ultrawide display.
+    const east=page===1||page===4;
+    earth.set(x(east?.566:.424),radius+h*(east?.188:.169));
+    moon.set(x(east?.125:.867),h*.215);
+    for(let i=0;i<3;i++){
+      const dx=(i-1)*Math.min(.316*w,.585*h)*zoom;
+      const px=T.MathUtils.clamp(earth.x+dx+(east?-1:1)*.054*w,margin,w-margin);
+      const rim=earth.y-Math.sqrt(Math.max(0,radius**2-(px-earth.x)**2));
+      const high=i===1;
+      const anchor=high?(east?.387:.34):i===0?(east?.501:.54):(east?.537:.488);
+      nodes.push(new T.Vector2(px,Math.max(rim+.053*h,h*anchor)));
+    }
+  }else if(page===2){
+    nodes.push(new T.Vector2(Math.max(x(.158),margin),Math.min(.555*h,earth.y-radius*.435)),
+      new T.Vector2(x(compact?.49:.399),earth.y-radius*.751),moon.clone());
+  }else{
+    // 10 and 11 are two locations on the Moon. 12 is the physical return
+    // from lunar orbit, so the course now reads right to left.
+    moon.set(x(.683),h*.384);
+    const side=Math.min(moonRadius*.74,w*.138*zoom);
+    const rise=Math.min(.085*h,.52*moonRadius);
+    nodes.push(new T.Vector2(Math.min(w-margin,moon.x+side),moon.y+rise),
+      new T.Vector2(moon.x-side,moon.y-rise*.85),new T.Vector2(Math.max(margin,x(.164)),h*.532));
+  }
   const launchWidth=compact?.342*w:font*9.68;
   const launchX=.95*w-launchWidth/2;
   const buttons:Button[]=nodes.map((p,i)=>({
-    command:i as StageId,x:p.x,y:p.y+font*.73,w:font*7.42,h:font*4.48
+    command:(page*3+i) as StageId,x:p.x,y:p.y+font*.73,w:font*7.42,h:font*4.48
   }));
   const launch={command:'launch' as const,x:launchX,y:h*(compact?.928:.88),w:launchWidth,h:font*2.82};
   const back={command:'back' as const,x:.95*w-2.33*font,y:h*.084,w:font*5.5,h:font*2.76};
   const difficulty={command:'difficulty' as const,x:compact?launchX:.563*w,y:compact?h*.816:h*.88,w:font*7.8,h:font*2.87};
-  buttons.push(launch,back,difficulty);
-  return {earth,moon,radius,nodes,buttons,launch,back,difficulty,compact,font};
+  const briefing={command:'briefing' as const,x:w*.051+font*3.69,y:h*.701,w:font*7.38,h:font*2.55};
+  const archive={...briefing,command:'archive' as const,x:briefing.x+font*7.81};
+  buttons.push(launch,back,difficulty,briefing,archive);
+  const pages:Button[]=[];
+  const pageX=compact?w*.552:w*.52,pageY=h*.085;
+  for(const dir of [-1,1]){
+    const target=page*3+(dir===1?3:-1);
+    if(target>=0 && target<levels.length)pages.push({
+      command:target as StageId,x:pageX+dir*font*3.39,y:pageY,w:font*2.4,h:font*2.4
+    });
+  }
+  buttons.push(...pages);
+  return {earth,moon,radius,moonRadius,dry,nodes,buttons,pages,pageX,pageY,briefing,archive,launch,back,difficulty,compact,font};
 }
 
 export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
@@ -43,10 +82,10 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
   let focus=0,origin=0,selected:StageId=0,elapsed=0;
   function select(id:StageId,immediate=false){
     hover=undefined;
-    origin=immediate?id:focus;
+    origin=immediate?id%3:Math.floor(id/3)!==Math.floor(selected/3)?(id>selected?0:2):focus;
     selected=id;
     elapsed=0;
-    if(immediate) focus=id;
+    if(immediate) focus=id%3;
   }
   function hit(x:number,y:number){
     return buttons.find(b=>Math.abs(b.x-x)<=b.w/2 && Math.abs(b.y-y)<=b.h/2)?.command;
@@ -56,11 +95,14 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     elapsed+=dt;
     if(reduced) time=0;
     const progress=reduced?1:smooth(0,1.12,elapsed);
-    focus=T.MathUtils.lerp(origin,selected,progress);
-    const zoom=1+(origin===selected?0:.062*Math.sin(progress*Math.PI));
-    const view=chart(w,h,focus,zoom);
-    const {earth,moon,radius,nodes,launch,back,difficulty:levelButton,compact,font:f}=view;
-    buttons=view.buttons.filter(b=>typeof b.command!=='number' || progression.unlocked(b.command));
+    const page=Math.floor(selected/3);
+    focus=T.MathUtils.lerp(origin,selected%3,progress);
+    const zoom=1+(origin===selected%3?0:.062*Math.sin(progress*Math.PI));
+    const view=chart(w,h,focus,zoom,page);
+    const {earth,moon,radius,moonRadius,dry,nodes,launch,back,difficulty:levelButton,compact,font:f}=view;
+    const canReplay=progression.cleared(selected);
+    buttons=view.buttons.filter(b=>typeof b.command==='number'?progression.unlocked(b.command):
+      canReplay||b.command!=='archive' && b.command!=='briefing');
     function curve(i:number){
       const a=nodes[i]!,b=nodes[i+1]!;
       return new T.QuadraticBezierCurve(a,new T.Vector2((a.x+b.x)/2,Math.min(a.y,b.y)-.144*h),b);
@@ -69,17 +111,22 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     const segment=Math.min(1,Math.floor(focus)),t=focus-segment;
     const path=routes[segment]!,dir=path.getTangent(t),pos=path.getPoint(t);
     const ship=space.craft;
-    const reverse=origin>selected?Math.PI:0;
+    const reverse=origin>selected%3?Math.PI:0;
     const eased=smooth(.64,1,progress);
     const angle=-Math.atan2(dir.y,dir.x)+reverse;
     const roll=reverse+(.33-Math.atan2(dir.y,dir.x)*.18);
     ship.rotation.set(1.04+.08*Math.sin(time*1.4),-.19,T.MathUtils.lerp(angle,roll,eased)-Math.PI/2,'ZXY');
     // Park just outside the route, leaving the transit marker visible.
     const side=(focus-1)*(compact?1.39:1.85);
-    ship.position.set(pos.x+side*f,-pos.y+f*(4.21+Math.sin(time*1.79)*.098),-130);
-    ship.scale.setScalar(f*(.76+.17*Math.sin(progress*Math.PI)));
-    space.render(w,h,time,earth.x,earth.y,radius,moon.x,moon.y,Math.min(.138*h,.122*w)*zoom);
-    c.drawImage(renderer.domElement,0,0);
+    const lift=f*(4.21+Math.sin(time*1.79)*.098);
+    const shipY=Math.max(view.pageY+3.89*f,pos.y-lift);
+    // Stay clear of both the page selector and the waypoint below, even
+    // while banking through the highest point of the route arc.
+    const scale=Math.min(compact?.685:.76,Math.max(.45,(pos.y-shipY)/f*.213));
+    ship.position.set(pos.x+side*f,-shipY,-130);
+    ship.scale.setScalar(f*scale);
+    space.render(w,h,time,earth.x,earth.y,radius,moon.x,moon.y,moonRadius,dry,page);
+    c.drawImage(renderer.domElement,0,0,w,h);
     c.save();
     const fade=c.createLinearGradient(0,h*.52,0,h);
     fade.addColorStop(0,'rgba(2,8,23,0)');fade.addColorStop(.51,'rgba(2,9,22,.94)');
@@ -115,13 +162,13 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     c.save();
     c.globalAlpha=.38;
     arc(earth.x,earth.y,radius+f*1.12,ice,.034*f);
-    arc(moon.x,moon.y,Math.min(.138*h,.122*w)*zoom+f*1.19,ice,.034*f);
+    arc(moon.x,moon.y,moonRadius+f*1.19,ice,.034*f);
     c.setLineDash([1,f*.38]);
     arc(earth.x,earth.y,radius+f*1.48,ice,.12*f);
     c.restore();
     routes.forEach((route,i)=>{
       const a=route.v0,b=route.v1,d=route.v2;
-      const open=progression.unlocked((i+1) as StageId);
+      const open=progression.unlocked((page*3+i+1) as StageId);
       const color=open?ice:'#869bb0';
       c.beginPath();c.moveTo(a.x,a.y);c.quadraticCurveTo(b.x,b.y,d.x,d.y);
       c.lineWidth=f*.215;c.strokeStyle='#02112999';c.stroke();
@@ -141,8 +188,8 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
         c.beginPath();c.arc(pulse.x,pulse.y,f*.105,0,tau);c.fill();c.shadowBlur=0;
       }
     });
-    for(const level of levels){
-      const id=level.id,p=nodes[id]!,active=id===selected;
+    for(const level of levels.slice(page*3,page*3+3)){
+      const id=level.id,p=nodes[id%3]!,active=id===selected;
       const locked=!progression.unlocked(id);
       const color=locked?'#99acbd':active?gold:hover===id?white:ice;
       const r=f*(active?.68:.49);
@@ -166,10 +213,12 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
       const cy=1.97*f;
       fill([[-bw,cy-.78*f],[bw,cy-.78*f],[bw,cy+.39*f],[bw-.39*f,cy+.78*f],[-bw,cy+.78*f]],'#031025e6');
       c.fillStyle=color;c.fillRect(-bw,cy-.78*f,.126*f,1.56*f);
-      text('0'+(id+1),-bw+.76*f,cy,.75*f,color,'center',true);
-      text(level.name,.25*f,cy-.026*f,.854*f,locked?color:active?gold:white);
-      if(locked) text('0'+id+' クリアで解放',0,cy+1.34*f,.74*f,white);
-      if(!locked && progression.cleared(id)) line([[bw-.89*f,cy],[bw-.72*f,cy+.16*f],[bw-.41*f,cy-.2*f]],color,.081*f);
+      text(stageNumber(id),-bw+.76*f,cy,.75*f,color,'center',true);
+      const checked=!locked&&progression.cleared(id);
+      text(locked?'未解放':level.name,(checked?.19:.45)*f,cy-.026*f,
+        Math.min(.854,(checked?4.62:5.25)/level.name.length)*f,locked?color:active?gold:white);
+      if(locked) text(String(id).padStart(2,'0')+' クリアで解放',0,cy+1.34*f,.74*f,white);
+      if(checked) line([[bw-.89*f,cy],[bw-.72*f,cy+.16*f],[bw-.41*f,cy-.2*f]],color,.081*f);
       c.restore();
     }
     const top=h*.083;
@@ -177,7 +226,13 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
       const x=left+j*f*.44;
       fill([[x,top+.66*f],[x+.34*f,top-.66*f],[x+.62*f,top-.66*f],[x+.28*f,top+.66*f]],j?gold:white);
     }
-    text('ステージ選択',left+1.54*f,top,f*1.34,white,'left');
+    text('ステージ選択',left+1.54*f,top,f*(compact?1.025:1.34),white,'left');
+    text((page+1)+'  /  '+Math.ceil(levels.length/3),view.pageX,view.pageY,.93*f,white);
+    for(const b of view.pages){
+      const direction=Number(b.command)>selected?1:-1;
+      const color=buttons.includes(b)?(hover===b.command?gold:ice):'#415164';
+      line([[b.x-direction*.18*f,b.y-.4*f],[b.x+direction*.25*f,b.y],[b.x-direction*.18*f,b.y+.4*f]],color,.107*f);
+    }
     const backColor=hover==='back'?gold:white;
     keycap('Esc',back.x-f*1.18,top,f*1.9,backColor);
     text('戻る',back.x+f*.94,top,f*.916,backColor);
@@ -187,12 +242,22 @@ export function navigation(renderer:T.WebGLRenderer,glow:T.Texture){
     const baseline=.758*h;
     line([[left,baseline],[w-left,baseline]],'#6584a581',.05*f);
     line([[left,baseline],[left+f*3,baseline]],gold,.123*f);
-    text('0'+(selected+1),left,h*.853,f*2.1,gold,'left',true);
-    text(level.name,left+f*2.86,h*.851,f*1.39,white,'left');
+    text(stageNumber(selected),left,h*.853,f*2.1,gold,'left',true);
+    text(level.name,left+f*2.86,h*.851,f*Math.min(1.39,(compact?10:12)/level.name.length),white,'left');
     const best=progression.best(selected,difficulty);
-    text(years[level.eras[0]]+' 年　 /　'+(best?'最高 '+best+' 点':'未クリア'),left,h*.934,f*.774,'#a8c7e4','left');
+    text(years[level.eras[0]]+' 年　 /　'+(best?'最高 '+best+' 点':canReplay?(difficulty==='standard'?'上級':'通常')+'でクリア':'未クリア'),left,h*.934,f*.774,'#a8c7e4','left');
     if(!compact){
       text('← →　選択　　 ↑ ↓　難易度',w-left,baseline-.99*f,.72*f,'#bbd6ee','right');
+    }
+    if(canReplay)for(const b of [view.briefing,view.archive]){
+      const {x,y,w:width,h:height}=b;
+      const before=b.command==='briefing';
+      const tint=hover===b.command?gold:white;
+      c.fillStyle='#031329e6';
+      c.fillRect(x-width/2,y-height/2,width,height);
+      keycap(before?'B':'V',x-2.4*f,y,1.52*f,tint);
+      text(before?'出撃映像':'帰投映像',x+.33*f,y,.93*f,tint);
+      fill([[x+2.5*f,y-.29*f],[x+2.96*f,y],[x+2.5*f,y+.29*f]],tint);
     }
     const dx=levelButton.x,dy=levelButton.y;
     if(!compact) text('難易度',dx,dy-f*.98,f*.67,'#92b4cf');

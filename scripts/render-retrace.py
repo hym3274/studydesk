@@ -1,5 +1,6 @@
 """Optional offline master for RE:TRACE. Uses NumPy, SciPy and ffmpeg.
-Run from repo root to regenerate flight.mp3, or pass --boss for pursuit.mp3.
+Run from the repo root to regenerate flight.mp3. Other arrangements use
+--boss (pursuit), --finale (orbital fight) or --home (return flight).
 Never run by Vite or the game.
 Tempo 192, 24 bars in E minor. Every gate falls on a four-bar boundary.
 """
@@ -12,8 +13,12 @@ from scipy import signal
 from scipy.ndimage import uniform_filter1d
 
 parser = ArgumentParser()
-parser.add_argument('--boss', action='store_true')
-boss = parser.parse_args().boss
+version = parser.add_mutually_exclusive_group()
+version.add_argument('--boss', action='store_true')
+version.add_argument('--finale', action='store_true')
+version.add_argument('--home', action='store_true')
+args = parser.parse_args()
+boss, finale, home = args.boss, args.finale, args.home
 rate = 44100
 step = 60 / 192 / 4  # sixteenths
 rng = np.random.default_rng(429)
@@ -179,6 +184,62 @@ if boss:
         [(83,6),(0,2),(83,1),(81,1),(78,1),(75,1),(71,2),(75,2)]
     ]
     hooks += [hooks[0], hooks[2], hooks[8], hooks[3], hooks[4], hooks[6], hooks[10], hooks[7]]
+
+if finale:
+    # The coast's first two bars return over double kicks. The second guitar
+    # answers on the opposite side, then both climb in thirds over a B pedal.
+    opening = hooks[:]
+    roots = [40,36,43,38,40,36,38,35,33,36,43,38,33,36,38,35,40,36,43,38,36,38,35,35]
+    hooks = opening[:2] + [
+        [(74,2),(79,2),(83,4),(86,3),(83,1),(81,2),(79,2)],
+        [(78,4),(81,2),(78,2),(74,4),(76,2),(78,2)],
+        [(79,3),(76,1),(79,2),(83,2),(88,5),(86,1),(83,2)],
+        [(84,4),(83,2),(79,2),(76,4),(79,2),(81,2)],
+        [(81,3),(78,1),(74,2),(76,2),(78,2),(79,2),(81,2),(86,2)],
+        [(83,6),(78,2),(75,2),(71,2),(78,2),(75,2)],
+        [(76,8),(72,3),(76,1),(81,4)],
+        [(79,6),(76,2),(72,4),(76,2),(79,2)],
+        [(83,8),(86,4),(83,2),(79,2)],
+        [(81,6),(78,2),(74,2),(78,2),(81,2),(86,2)],
+        [(84,6),(83,2),(81,4),(76,4)],
+        [(79,4),(76,4),(72,2),(76,2),(79,2),(84,2)],
+        [(86,4),(81,4),(78,3),(79,1),(81,2),(84,2)],
+        [(83,6),(78,2),(75,2),(71,2),(74,1),(75,1),(78,1),(83,1)],
+    ] + opening[:4] + [
+        [(76,2),(79,2),(84,4),(83,2),(79,2),(76,2),(79,2)],
+        [(78,3),(79,1),(81,4),(86,4),(84,2),(81,2)],
+        [(83,4),(81,2),(78,2),(75,3),(76,1),(78,2),(81,2)],
+        [(83,6),(78,2),(75,4),(71,1),(74,1),(75,1),(78,1)],
+    ]
+
+
+def chime(pos, note, duration, volume, pan):
+    # Soft electric piano and the pitched after-ring of a plucked string.
+    t = seconds(duration)
+    phase = 2*np.pi*tune(note)*t
+    wave = (np.sin(phase)+.33*np.sin(phase*2.002)*np.exp(-1.1*t)
+            +.16*np.sin(phase*3.006)*np.exp(-2.2*t)
+            +.08*np.sin(phase*5.04)*np.exp(-9.5*t))
+    env = np.minimum(t*71,1)*np.minimum((t[-1]-t)*9,1)*np.exp(-1.75*t/duration)
+    put(lead, pos, wave*env, volume, pan)
+
+
+if home:
+    # Twelve bars at half tempo. No kit: leave room for the two returning
+    # pilots, with the same opening fifth heard just after takeoff.
+    for bar, root in enumerate(roots[:12]):
+        pos = 32*bar
+        for j, step_up in enumerate([0,7,12,19,24,19,12,7]):
+            chime(pos+4*j, root+step_up, 2.1, .047, .48*(-1)**j)
+        chime(pos,root-12,3.5,.081,.01)
+        for note, length in hooks[bar]:
+            if note:
+                chime(pos,note-12,1.46+length*.125,.14,-.13)
+                if bar>=4:
+                    chime(pos+.1,note,1.3+length*.094,.044,.35)
+            pos += length*2
+    roots = []
+
 for bar, root in enumerate(roots):
     start = bar*16
     fill = bar in (3,7,11,15,19,23)
@@ -191,6 +252,11 @@ for bar, root in enumerate(roots):
     kicks = [0,3,6,8,10,11,14] if bar%2==0 else [0,2,6,7,8,11,14]
     if boss:
         kicks = [0,1,2,3,6,7,8,9,10,11,14,15] if bar%4<2 else [0,2,3,6,8,9,11,14]
+    if finale:
+        kicks = [0,3,8,9,11,14] if 8<=bar<12 else [0,1,2,3,6,7,8,9,10,11,14,15]
+        # Staggered snare and low tom reinforce the core's half-note pulse.
+        drum(start,'tom90',.61,-.22)
+        drum(start+8,'tom126',.53,.19)
     for i in kicks:
         if i<12 or not fill:
             drum(start+i,'kick',1 if i%4==0 else .83)
@@ -206,7 +272,7 @@ for bar, root in enumerate(roots):
     pattern = [(0,3),(3,1),(4,2),(6,2),(8,3),(11,1),(12,2),(14,2)]
     if 8<=bar<14:
         pattern=[(0,6),(6,2),(8,6),(14,2)]
-    elif boss:
+    elif boss or finale:
         pattern=[(0,2),(2,1),(3,1),(4,2),(6,1),(7,1),(8,3),(11,1),(12,2),(14,2)]
     for i,length in pattern:
         if fill and i>12:
@@ -217,7 +283,9 @@ for bar, root in enumerate(roots):
         if note:
             bend=2 if length>=6 and bar in [3,5,10,15,23] else 0
             melody(cursor,note-bend,length,-2 if k==0 and bar%2==0 else 0,bend)
-            if bar>=16 or (bar>5 and length>=4) or (boss and length>=3):
+            if finale and bar<8:
+                melody(cursor,note-12,length,harmony=True)
+            elif bar>=16 or (bar>5 and length>=4) or (boss and length>=3):
                 third=4 if note%12 in [3,4,6,11] else 3
                 harmony=note-third
                 if bar in (7,14,15,22,23) and note%12==11:
@@ -227,12 +295,16 @@ for bar, root in enumerate(roots):
     assert cursor==start+16
 
 # Final downbeat rings out over the results.
-chord(384,40,22,False)
-bass_note(384,40,20)
-melody(384,76,21,-4)
-melody(384,83,20,harmony=True)
-drum(384,'kick')
-drum(384,'crash',1.2,.3)
+if home:
+    for k,note in enumerate([40,47,52,59,64]):
+        chime(384+k*.36,note,2.4,.1,.08*(k-2))
+else:
+    chord(384,40,22,False)
+    bass_note(384,40,20)
+    melody(384,76,21,-4)
+    melody(384,83,20,harmony=True)
+    drum(384,'kick')
+    drum(384,'crash',1.2,.3)
 for channel in (0,1):
     # Different early reflections in each ear, with a short live room on the kit.
     t=seconds(.58)
@@ -253,7 +325,7 @@ mix=peak(mix,2900,1,-1.3)
 power=np.sqrt(np.maximum(0,uniform_filter1d(np.mean(mix**2,axis=1),int(.135*rate))))
 mix/=np.maximum(1,power/.28)[:,None]**.55
 mix=np.tanh(mix*1.04)*np.clip((32.5-seconds(32.5))*1.05,0,1)[:,None]
-out=Path('src/games/retrace') / ('pursuit.mp3' if boss else 'flight.mp3')
+out=Path('src/games/retrace') / ('home.mp3' if home else 'finale.mp3' if finale else 'pursuit.mp3' if boss else 'flight.mp3')
 subprocess.run(['ffmpeg','-loglevel','error','-f','f32le','-ar',str(rate),'-ac','2',
                 '-i','pipe:0','-af','volume=-2dB','-c:a','libmp3lame','-b:a','160k',
                 '-y',str(out)],input=mix.astype('<f4').tobytes(),check=True)

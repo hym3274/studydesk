@@ -1,6 +1,7 @@
 import { drawMarker } from './markers';
+import { escapeTarget } from './barrage';
 import { sightDepth } from './trajectory';
-import { years } from './flight';
+import { years, reentryHeat } from './flight';
 import { directions, forkX, guidance, relayPosition, safe, sectorTime, type Point } from './course';
 import { area } from './levels';
 import { boss, hull, inSweep, missionGate, rollCooldown, rollDuration, type Mission } from './mission';
@@ -9,6 +10,22 @@ type Projection=(p:Point)=>{x:number;y:number;visible:boolean};
 const cyan='rgb(94,246,255)', amber='rgb(255,213,78)', red='rgb(255,70,92)';
 const ink='rgba(5,13,32,.88)';
 const clamp=(v:number,lo:number,hi:number)=>Math.min(hi,Math.max(lo,v));
+
+// Soft backing for text over noon skies, glare on water and the core's corona.
+// Keep the sight and the playable centre entirely transparent.
+export function shadeInstruments(c:CanvasRenderingContext2D,unit:number){
+  const {width:w,height:h}=c.canvas;
+  const depth=Math.min(h*.27,122*unit);
+  for(const edge of [0,h]){
+    const top=edge===0;
+    const fade=c.createLinearGradient(0,edge,0,top?depth:h-depth);
+    fade.addColorStop(0,'rgba(1,10,25,.73)');
+    fade.addColorStop(.44,'rgba(1,10,25,.43)');
+    fade.addColorStop(1,'rgba(1,10,25,0)');
+    c.fillStyle=fade;
+    c.fillRect(0,top?0:h-depth,w,depth);
+  }
+}
 
 export function drawHud(c:CanvasRenderingContext2D,m:Mission,project:Projection,muted:boolean) {
   const w=c.canvas.width, h=c.canvas.height, mid=w/2;
@@ -50,6 +67,13 @@ export function drawHud(c:CanvasRenderingContext2D,m:Mission,project:Projection,
   }
 
   c.save();
+  const heat=reentryHeat(m);
+  if(heat>0){
+    const air=c.createLinearGradient(0,h*.4,0,h);
+    air.addColorStop(0,'rgba(252,149,56,0)');
+    air.addColorStop(1,'rgba(255,151,54,'+heat*.24+')');
+    c.fillStyle=air;c.fillRect(0,h*.4,w,h*.6);
+  }
   const hit=1-(t-m.hurtAt)/.42;
   if(hit>0) {
     const damage=c.createRadialGradient(mid,h/2,0,mid,h/2,Math.hypot(mid,h/2));
@@ -89,7 +113,18 @@ export function drawHud(c:CanvasRenderingContext2D,m:Mission,project:Projection,
     const size=clamp(h*(e.pattern==='boss'||e.pattern==='rock'?2.7:1.65)/(e.depth+10),10*unit,54*unit);
     const marker=e.flash>t || e.pattern==='rock'?amber:red;
     drawMarker(c,f.era,'enemy',p.x,p.y-size*1.13-9*unit,unit,marker);
-    if(e.charge>0){
+    if(m.level.id===11 && e.pattern==='pursuit' && (e.charge>0||e.salvo)){
+      // The brackets contract on the interceptor before the first launch.
+      // Leave the player's sight and wall guidance unobstructed.
+      const d=size*(e.salvo?1.3:1.3+.64*(1-e.charge));
+      c.beginPath();
+      for(const s of [-1,1])for(const v of [-1,1]){
+        c.moveTo(p.x+s*d,p.y+v*d*.52);
+        c.lineTo(p.x+s*d,p.y+v*d);
+        c.lineTo(p.x+s*d*.52,p.y+v*d);
+      }
+      stroke(amber,1.8);
+    }else if(e.charge>0){
       c.beginPath();
       c.arc(p.x,p.y,size*1.13,-Math.PI/2,-Math.PI/2+Math.PI*2*e.charge);
       stroke(red,1.6);
@@ -145,13 +180,24 @@ export function drawHud(c:CanvasRenderingContext2D,m:Mission,project:Projection,
     }
   }
   const band=m.sweep;
-  if(band && !band.fired) {
-    if(inSweep(band,f)) {
-      voice='Shiftは効かないよ。赤い範囲から出て！';
-      label(band.vertical?'左右に移動':'上下に移動',mid,h*.24,textSize*1.2,'center',amber);
+  if(band && !band.fired){
+    const danger=inSweep(band,f);
+    const gap=band.shape==='passage',disk=band.shape==='disk';
+    if(danger){
+      voice=gap?'左右の赤い帯の間に入って！':disk?'狙われてるよ。円の外に出て！':'回転では防げないよ。赤い範囲から出て！';
+      if(gap && !band.vertical) voice='上下の赤い帯の間に入って！';
+      const instruction=disk?'円の外へ':gap?'隙間へ移動':band.vertical?'左右に移動':'上下に移動';
+      label(instruction,mid,h*.24,textSize*1.16,'center',amber);
+      const safe=escapeTarget(band,f);
+      const direction=safe.x!==f.x?(safe.x>f.x?'right':'left'):(safe.y>f.y?'up':'down');
+      const pilot=xy({x:f.x,y:f.y,depth:0});
+      const dx=direction==='left'?-1:direction==='right'?1:0;
+      const dy=direction==='up'?-1:direction==='down'?1:0;
+      drawMarker(c,f.era,direction,pilot.x+dx*64*unit,pilot.y+dy*50*unit,unit*1.25,cyan);
     }
   }
 
+  shadeInstruments(c,unit);
   label(years[f.era]!,pad,pad*1.27,22*unit,'left');
   label(area(m.level,m.sector,m.route,f.era),pad+68*unit,pad*1.27,13*unit,'left');
   for(let i=0;i<hull;i++) {
@@ -171,7 +217,7 @@ export function drawHud(c:CanvasRenderingContext2D,m:Mission,project:Projection,
     const width=Math.min(w*.52,280*unit),gap=6*unit,segment=(width-2*gap)/3;
     const chasing=Number.isFinite(m.warpAt);
     const status=!bossCraft?'撃破':chasing?'追跡中':(m.phase+1)+' / 3';
-    label('中ボス　'+m.level.boss.name+'　'+status,mid,y,textSize,'center','white',width*1.13);
+    label((m.level.id===17?'':'中ボス　')+m.level.boss.name+'　'+status,mid,y,textSize,'center','white',width*1.13);
     hp.forEach((max,index)=>{
       // Deplete from the right. Cleared sections stay empty after the jump.
       const fill=!bossCraft?0:index===m.phase?bossCraft.hp/max:Number(index>m.phase);
@@ -205,7 +251,7 @@ export function drawHud(c:CanvasRenderingContext2D,m:Mission,project:Projection,
     c.fillRect(left,y-19*unit,length,38*unit);
     c.fillStyle=cyan;
     c.fillRect(left,y-19*unit,3*unit,38*unit);
-    label('僚機',left+34*unit,y,13*unit,'center',cyan);
+    label(m.level.id===17?'ユイ':'ナギ',left+34*unit,y,13*unit,'center',cyan);
     label(voice,left+62*unit,y,textSize,'left','white',length-75*unit);
   }
   c.restore();

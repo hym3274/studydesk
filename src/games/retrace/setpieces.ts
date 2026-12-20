@@ -179,7 +179,7 @@ function collector() {
   return structure(body,lights);
 }
 
-function ruinedBridge() {
+export function ruinedBridge() {
   const body=new Batch(), lights=new Batch();
   for(const side of sides) {
     const dx=side*18;
@@ -281,7 +281,12 @@ export function scenery() {
   }
   era=1;
   for(const t of [46.8,47.17,47.54,51.1,51.65,52.2,55.8]) add(hoop,distanceAt(t));
-  level=2;
+  level=14;
+  for(const age of [1,2]){
+    era=age;
+    for(let j=0;j<7;j++)add(turbine,distanceAt(17.7+j*1.67),'ridge',(j%2?-1:1)*46,1+j%3*4);
+  }
+  level=8;
   // Only a small survey station and one relay predate the industrial mine.
   const sat=orbitalRelay();
   for(let j=0;j<7;j++){
@@ -319,7 +324,7 @@ export function scenery() {
   function update(track:Track,m:Mission,visibleEra=m.pilot.era) {
     for(const p of props) {
       const depth=p.d-m.distance;
-      p.mesh.visible=p.era===visibleEra && m.level.id===p.level && (!p.route||p.route===m.route) && depth<195 && depth>-30;
+      p.mesh.visible=p.era===visibleEra && (m.level.id===p.level||m.level.id===13&&p.level===0) && (!p.route||p.route===m.route) && depth<195 && depth>-30;
       if(!p.mesh.visible) continue;
       track.position(p.mesh.position,{x:p.x,y:p.y,depth});
       if(p.rotor) p.rotor.rotation.z=p.d+m.pilot.elapsed*1.1;

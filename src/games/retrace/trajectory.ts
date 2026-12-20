@@ -1,4 +1,5 @@
 import { distanceAt, type Path, type Point } from './course';
+import type { ShotStyle } from './barrage';
 
 // Every projectile has one fixed world-space line. Rendering converts back to
 // the curved course only after integrating the line. No target is stored.
@@ -8,7 +9,7 @@ export type Ray={
   from:Point; vx:number; vy:number; vz:number; born:number;
 };
 export type Pulse = Point & Ray & {
-  friendly:boolean; arrival:number; endX:number; endY:number;
+  style?:ShotStyle; friendly:boolean; arrival:number; endX:number; endY:number;
 };
 
 export function fireStraight(path:Path,d:number,t:number,x:number,y:number):Pulse {
