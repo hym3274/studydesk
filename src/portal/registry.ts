@@ -1,6 +1,7 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import BoardThumbnail from '../games/shogi/components/BoardThumbnail';
 import DiscThumbnail from '../games/reversi/Board';
+import ChessThumbnail from '../games/chess/Board';
 
 export interface GameRegistration {
   id: string;
@@ -29,4 +30,9 @@ export const games: readonly GameRegistration[] = [{
   genre: 'フライトシューティング', players: '1人・キーボード', thumbnail: new URL('../games/retrace/cover.svg', import.meta.url).href,
   thumbnailAlt: '海上のゲートへ向かう白と朱色の機体',
   component: lazy(() => import('../games/retrace/Retrace')),
+}, {
+  id: '04', name: 'Chess', description: '駒を動かして王を詰める、白と黒の頭脳戦',
+  genre: 'ボードゲーム', players: '2人', thumbnail: ChessThumbnail,
+  thumbnailAlt: '白と黒の木製駒を初期配置に並べた8×8のチェス盤',
+  component: lazy(() => import('../games/chess/Chess')),
 }];
