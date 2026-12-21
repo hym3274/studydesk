@@ -2,6 +2,7 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import BoardThumbnail from '../games/shogi/components/BoardThumbnail';
 import DiscThumbnail from '../games/reversi/Board';
 import ChessThumbnail from '../games/chess/Board';
+import YachtThumbnail from '../games/yacht/Thumbnail';
 
 export interface GameRegistration {
   id: string;
@@ -35,4 +36,9 @@ export const games: readonly GameRegistration[] = [{
   genre: 'ボードゲーム', players: '2人', thumbnail: ChessThumbnail,
   thumbnailAlt: '白と黒の木製駒を初期配置に並べた8×8のチェス盤',
   component: lazy(() => import('../games/chess/Chess')),
+}, {
+  id: '05', name: 'ヨット', hasAudio: true, description: '5つのサイコロを振り、12の役で得点を競う',
+  genre: 'ダイスゲーム', players: '1〜2人', thumbnail: YachtThumbnail,
+  thumbnailAlt: '革のカップから深緑のフェルトトレイへ5個のサイコロが転がり出る場面',
+  component: lazy(() => import('../games/yacht/Yacht')),
 }];

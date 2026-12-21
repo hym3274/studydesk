@@ -20,6 +20,7 @@
     "@astryxdesign/core": "^0.7.11",
     "@astryxdesign/theme-neutral": "^0.7.11",
     "@stylexjs/stylex": "^0.19.1",
+    "cannon-es": "^0.20.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.5",
