@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { ExperimentUI } from '../../ui/ExperimentUI';
+import { LevelSlider } from '../cpu/LevelSlider';
+import { useCpu } from '../cpu/useCpu';
+import { earnedOni, hasOni, levelLabel, unlockOni, undoToHuman } from '../cpu/settings';
 import { APP_NAME } from '../../config';
 import { Modal } from '../../components/Modal';
 import { agreeImpasse, canAgreeImpasse, impassePoints, makeMove, newGame, pieceLabel, playerName, resign, undoMove } from './engine/game';
@@ -36,35 +40,49 @@ interface OnlineMatch {
 }
 
 export default function ShogiGame({ initialSession, online }: { initialSession?: StoredSession; online?: OnlineMatch }) {
+  const navigate = useNavigate();
   const isOnline = !!online;
   const [loaded] = useState(() => loadSession(isOnline ? null : browserStorage()));
   const [localGame, setGame] = useState(initialSession?.game ?? loaded.game), [localPreferences, setPreferences] = useState<Preferences>(initialSession?.preferences ?? loaded.preferences);
   const game = online?.game ?? localGame;
-  const preferences = online ? { flipped: online.color === 'gote', faceToFace: false } : localPreferences;
+  const cpu = isOnline ? undefined : (initialSession ?? loaded).cpu;
+  const human:Color = cpu?.humanFirst ? 'sente' : 'gote';
+  const thinking = !!cpu && !game.result && game.position.turn!==human;
+  const [unlocked,setUnlocked] = useState(false);
+  const preferences = online ? { flipped: online.color === 'gote', faceToFace: false }
+    : cpu ? {flipped:!cpu.humanFirst,faceToFace:false} : localPreferences;
   const [selection, setSelection] = useState<Selection>(null), [panel, setPanel] = useState<Panel>(null);
   const [promotion, setPromotion] = useState<Move[] | null>(null), [hideResult, setHideResult] = useState(false);
   const [notice, setNotice] = useState(loaded.status === 'invalid' ? '保存データを読み込めなかったため、新しい対局を表示しています' : '');
   const [saved, setSaved] = useState(loaded.status !== 'unavailable');
   const [agreement, setAgreement] = useState({ sente: false, gote: false });
-  const lastSerialized = useRef(serializeSession({ game: loaded.game, preferences: loaded.preferences }));
+  const lastSerialized = useRef(serializeSession(loaded));
   const previousTitle = useRef(document.title);
   useEffect(() => { document.title = APP_NAME; return () => { document.title = previousTitle.current; }; }, []);
   useEffect(() => {
     if (isOnline) return;
-    const serialized = serializeSession({ game: localGame, preferences: localPreferences });
+    const serialized = serializeSession({ game: localGame, preferences: localPreferences, cpu });
     if (serialized === lastSerialized.current) return;
     lastSerialized.current = serialized;
-    setSaved(saveSession(browserStorage(), { game: localGame, preferences: localPreferences }));
-  }, [isOnline, localGame, localPreferences]);
+    setSaved(saveSession(browserStorage(), { game: localGame, preferences: localPreferences, cpu }));
+  }, [isOnline, localGame, localPreferences, cpu]);
   useEffect(() => isOnline ? undefined : registerStudySaveGuard(window,
-    () => saveSession(browserStorage(), { game: localGame, preferences: localPreferences }),
+    () => saveSession(browserStorage(), { game: localGame, preferences: localPreferences, cpu }),
     () => { setSaved(false); setNotice('対局を保存できないため、検索画面への移動を中止しました'); },
-  ), [isOnline, localGame, localPreferences]);
+  ), [isOnline, localGame, localPreferences, cpu]);
   useEffect(() => {
     if (isOnline) { setSelection(null); setPromotion(null); }
   }, [isOnline, game]);
 
-  const playable = !game.result && (!online || online.active && online.connected && !online.busy && game.position.turn === online.color);
+  useEffect(()=>{
+    if (earnedOni(cpu,game.result?.winner===human) && !hasOni('shogi')) {
+      unlockOni('shogi');setUnlocked(true);
+    }
+  },[cpu,game.result,human]);
+  useCpu(thinking && cpu && !panel ? {id:'shogi',position:localGame.position,level:cpu.level} : null, move=>{
+    if (typeof move !== 'number') updateGame(makeMove(localGame,move));
+  });
+  const playable = !thinking && !game.result && (!online || online.active && online.connected && !online.busy && game.position.turn === online.color);
   const legalMoves = useMemo(() => playable ? getLegalMoves(game.position) : [], [game.position, playable]);
   const selectedMoves = useMemo(() => legalMoves.filter(m => selection?.type === 'board'
     ? m.type === 'move' && m.from === selection.square : selection?.type === 'hand' && m.type === 'drop' && m.kind === selection.kind), [legalMoves, selection]);
@@ -97,12 +115,16 @@ export default function ShogiGame({ initialSession, online }: { initialSession?:
     setSelection(current => current?.type === 'hand' && current.kind === kind ? null : { type: 'hand', kind });
     setNotice('');
   }
-  function undo() { updateGame(undoMove(localGame)); }
-  function startOver() { updateGame(newGame()); }
-  const turn = online ? (online.color === game.position.turn ? 'あなたの手番' : '相手の手番') : `${playerName(game.position.turn)}の番`;
+  const canUndo = !cpu || localGame.result?.reason==='resign' || localGame.history.some(entry=>entry.mover===human);
+  function undo() {
+    setUnlocked(false);
+    updateGame(!cpu || localGame.result?.reason==='resign' ? undoMove(localGame) : undoToHuman(localGame,human,undoMove));
+  }
+  function startOver() { setUnlocked(false);updateGame(newGame()); }
+  const turn = cpu ? (thinking ? 'AI思考中' : 'あなたの手番') : online ? (online.color === game.position.turn ? 'あなたの手番' : '相手の手番') : `${playerName(game.position.turn)}の番`;
   const turnText = game.result ? game.result.winner ? `${playerName(game.result.winner)}の勝ち` : '指し直し' : `${turn}${check ? '・王手' : ''}`;
   const proposalName = online?.proposal?.kind === 'undo' ? '待った' : '持将棋の合意';
-  const resigning = online?.color ?? game.position.turn;
+  const resigning = online?.color ?? (cpu ? human : game.position.turn);
   const canRequest = !!online?.connected && !online.busy && !online.proposal && !game.result;
   function propose(kind: 'undo' | 'impasse') {
     setPanel(null);
@@ -144,16 +166,17 @@ export default function ShogiGame({ initialSession, online }: { initialSession?:
 
     {panel === 'menu' && <ExperimentUI overlay><Modal title="将棋" onClose={() => setPanel(null)} className={upsideDown ? 'opponent-modal' : ''}>
       <VStack gap={3}>
-        <Button label="待った" onClick={online ? () => propose('undo') : undo} isDisabled={online ? !canRequest || !game.history.length : !game.history.length && !game.result} size="lg" />
+        {cpu && <p>AI {levelLabel(cpu.level)}　あなたは{playerName(human)}です</p>}
+        <Button label="待った" onClick={online ? () => propose('undo') : undo} isDisabled={online ? !canRequest || !game.history.length : !canUndo || !game.history.length && !game.result} size="lg" />
         <Button label="投了" onClick={() => setPanel('resign')} isDisabled={!!game.result || !!online && (!online.connected || online.busy)} size="lg" />
-        <Button label="持将棋の合意" onClick={() => {
+        {!cpu && <Button label="持将棋の合意" onClick={() => {
           if (online) { propose('impasse'); return; }
           setAgreement({sente:false,gote:false}); setPanel('impasse');
-        }} isDisabled={!!game.result || !canAgreeImpasse(game.position) || !!online && !canRequest} size="lg" />
+        }} isDisabled={!!game.result || !canAgreeImpasse(game.position) || !!online && !canRequest} size="lg" />}
         {online ? <Button label="部屋を出る" onClick={() => setPanel('leave')} size="lg" /> : <>
           <Button label="最初から" onClick={() => setPanel('restart')} size="lg" />
           <Button href="/tools/01" label="メニューに戻る" size="lg" />
-          <VStack hAlign="end"><CheckboxInput width="fit-content" label="対面モード" value={preferences.faceToFace} onChange={checked => setPreferences(p => ({...p,faceToFace:checked}))} /></VStack>
+          {!cpu && <VStack hAlign="end"><CheckboxInput width="fit-content" label="対面モード" value={preferences.faceToFace} onChange={checked => setPreferences(p => ({...p,faceToFace:checked}))} /></VStack>}
         </>}
       </VStack>
     </Modal></ExperimentUI>}
@@ -166,7 +189,7 @@ export default function ShogiGame({ initialSession, online }: { initialSession?:
       <p>投了すると、{playerName(other(resigning))}の勝ちになります</p>
       <div className="dialog-actions"><button onClick={() => setPanel(null)}>戻る</button><button className="primary" onClick={() => {
         if (online) { setPanel(null); void online.send({ type: 'resign' }); }
-        else updateGame(resign(localGame));
+        else updateGame(resign(localGame,resigning));
       }}>投了する</button></div>
     </Modal>}
     {panel === 'leave' && online && <Modal title="部屋を出ますか" onClose={() => setPanel(null)}>
@@ -183,12 +206,18 @@ export default function ShogiGame({ initialSession, online }: { initialSession?:
     </Modal>}
     {game.result && !hideResult && !panel && <Modal title={game.result.winner ? `${playerName(game.result.winner)}の勝ち` : '指し直し'} onClose={() => setHideResult(true)}>
       <p className="result-reason">{resultText[game.result.reason]}</p><p>{game.history.length}手まで</p>
-      {!online && game.result.winner === null && <p>対局者の先手・後手を交代して、新しい対局を始めてください</p>}
+      {unlocked && <><ExperimentUI overlay><LevelSlider id="shogi" victory value={10} /></ExperimentUI><p>CPUレベル「鬼」を解放しました</p></>}
+      {!online && !cpu && game.result.winner === null && <p>対局者の先手・後手を交代して、新しい対局を始めてください</p>}
       <div className="dialog-actions"><button onClick={() => setHideResult(true)}>盤面を見る</button><button className="primary" onClick={() => {
         if (online) { void online.leave(); return; }
-        if (game.result?.winner === null) setPreferences(p => ({ ...p, flipped: !p.flipped }));
+        if (!cpu && game.result?.winner === null) setPreferences(p => ({ ...p, flipped: !p.flipped }));
         startOver();
-      }}>{online ? '通信対戦に戻る' : 'もう一局'}</button></div>
+      }}>{online ? '通信対戦に戻る' : 'もう一局'}</button>
+        <button style={{width:'100%'}} disabled={online?.busy} onClick={async () => {
+          if (online) await online.leave();
+          navigate('/tools/01', { replace: true });
+        }}>メニューに戻る</button>
+      </div>
     </Modal>}
     {panel === 'history' && <Modal title="棋譜" onClose={() => setPanel(null)} className={upsideDown ? 'opponent-modal' : ''}>
       {!game.history.length ? <p>まだ指されていません</p> : <ol className="move-history">{game.history.map((entry,i) => <li key={i}><span>{i+1}</span><span>{playerName(entry.mover)}</span><span>{entry.notation}</span>{entry.check && <span>王手</span>}</li>)}</ol>}
@@ -199,7 +228,7 @@ export default function ShogiGame({ initialSession, online }: { initialSession?:
         <p>対面モードでは、向かい側の持ち駒・手番・メニュー・成りの選択を180度回転します。机に端末を置いて遊ぶときに使ってください</p>
         <p>キーボードでは矢印キーでマスを移動し、EnterまたはSpaceで選択、Escapeで解除します</p>
         <p>二歩・打ち歩詰め・王手放置などの禁手は選べません。千日手と連続王手の千日手を自動判定します。持将棋は双方入玉後に、両者の合意で24点制を適用します</p>
-        <p>待ったは気軽に遊ぶための機能です。入玉宣言法・対局時計・CPU対戦・オンライン対戦には対応していません</p>
+        <p>待ったは気軽に遊ぶための機能です。入玉宣言法・対局時計には対応していません</p>
       </div>
     </Modal>}
     {panel === 'impasse' && <Modal title="持将棋の合意" onClose={() => setPanel(null)}>

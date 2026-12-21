@@ -18,12 +18,12 @@ export interface GameRegistration {
 
 export const games: readonly GameRegistration[] = [{
   id: '01', name: '将棋', description: '相手を追い詰めると勝ちのボードゲーム',
-  genre: 'ボードゲーム', players: '2人', thumbnail: BoardThumbnail,
+  genre: 'ボードゲーム', players: '1〜2人', thumbnail: BoardThumbnail,
   thumbnailAlt: '先手陣の左下4×4マスを拡大した矢倉囲い',
   component: lazy(() => import('../games/shogi/ShogiHome')),
 }, {
   id: '02', name: 'オセロ', description: '石をはさんで裏返す、黒と白の陣取り',
-  genre: 'ボードゲーム', players: '2人', thumbnail: DiscThumbnail,
+  genre: 'ボードゲーム', players: '1〜2人', thumbnail: DiscThumbnail,
   thumbnailAlt: '中央に白黒の石を置いた8×8のオセロ盤',
   component: lazy(() => import('../games/reversi/Reversi')),
 }, {

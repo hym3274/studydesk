@@ -1,3 +1,4 @@
+import { parseCpu, storedCpu, type Cpu } from '../cpu/settings';
 import { agreeImpasse, makeMove, newGame, resign } from './engine/game';
 import { positionKey } from './engine/rules';
 import { HAND_KINDS, type Game, type HandKind, type Move } from './engine/types';
@@ -5,7 +6,7 @@ import { HAND_KINDS, type Game, type HandKind, type Move } from './engine/types'
 export const SAVE_KEY = 'minigames.shogi.v1';
 export interface Preferences { readonly flipped: boolean; readonly faceToFace: boolean }
 export const defaultPreferences: Preferences = { flipped: false, faceToFace: true };
-export interface StoredSession { game: Game; preferences: Preferences }
+export interface StoredSession { game: Game; preferences: Preferences; cpu?: Cpu }
 export interface StoragePort { getItem(key: string): string | null; setItem(key: string, value: string): void }
 export type LoadStatus = 'restored' | 'new' | 'invalid' | 'unavailable';
 export interface LoadedSession extends StoredSession { status: LoadStatus }
@@ -23,10 +24,10 @@ export function parseMove(value: unknown): Move {
 }
 
 /** Persist a compact move log; derived boards/check flags are never trusted. */
-export function serializeSession({ game, preferences }: StoredSession): string {
+export function serializeSession({ game, preferences, cpu }: StoredSession): string {
   return JSON.stringify({ version: 1, moves: game.history.map(e => e.move),
     ending: game.result?.reason === 'resign' ? 'resign' : game.result && ['impasse','impasse-points'].includes(game.result.reason) ? 'impasse' : null,
-    key: positionKey(game.position), preferences });
+    key: positionKey(game.position), preferences, cpu:storedCpu(cpu) });
 }
 
 export function deserializeSession(raw: string): StoredSession {
@@ -35,12 +36,13 @@ export function deserializeSession(raw: string): StoredSession {
   if (!isObject(data) || data.version !== 1 || !Array.isArray(data.moves) || data.moves.length > 2048) throw new Error('未対応の保存データ');
   if (!isObject(data.preferences) || typeof data.preferences.flipped !== 'boolean' || typeof data.preferences.faceToFace !== 'boolean') throw new Error('不正な設定');
   if (data.ending !== null && data.ending !== 'resign' && data.ending !== 'impasse') throw new Error('不正な終局情報');
+  const cpu = parseCpu(data.cpu);
   let game = newGame();
   for (const value of data.moves) game = makeMove(game, parseMove(value));
-  if (data.ending === 'resign') game = resign(game);
+  if (data.ending === 'resign') game = resign(game,cpu ? cpu.humanFirst ? 'sente':'gote' : undefined);
   if (data.ending === 'impasse') game = agreeImpasse(game);
   if (data.key !== positionKey(game.position)) throw new Error('保存データの局面が一致しません');
-  return { game, preferences: { flipped: data.preferences.flipped, faceToFace: data.preferences.faceToFace } };
+  return { game, ...(cpu && {cpu}), preferences: { flipped: data.preferences.flipped, faceToFace: data.preferences.faceToFace } };
 }
 
 export function loadSession(storage: StoragePort | null): LoadedSession {

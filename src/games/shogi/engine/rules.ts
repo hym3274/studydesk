@@ -103,7 +103,7 @@ function* pseudoMoves(position: Position, boardOnly: boolean): Generator<Move> {
   }
 }
 
-function* legalMoves(position: Position, boardOnly = false): Generator<Move> {
+function* legalMoves(position: Position, boardOnly = false): Generator<{move:Move; next:Position}> {
   for (const move of pseudoMoves(position, boardOnly)) {
     const next = applyUnchecked(position, move);
     if (isInCheck(next, position.turn)) continue;
@@ -116,11 +116,15 @@ function* legalMoves(position: Position, boardOnly = false): Generator<Move> {
         if (legalMoves(next, true).next().done) continue;
       }
     }
-    yield move;
+    yield {move,next};
   }
 }
 
-export const getLegalMoves = (position: Position): Move[] => [...legalMoves(position)];
+export const getLegalMoves = (position: Position): Move[] => Array.from(legalMoves(position), b=>b.move);
+/** Search only receives positions reached through the normal legality filter. */
+export function legalBranches(position: Position) {
+  return [...legalMoves(position)];
+}
 export const hasLegalMove = (position: Position): boolean => !legalMoves(position).next().done;
 export const sameMove = (a: Move, b: Move): boolean => a.type === b.type && a.to === b.to && (
   a.type === 'drop' ? b.type === 'drop' && a.kind === b.kind
@@ -129,9 +133,9 @@ export const sameMove = (a: Move, b: Move): boolean => a.type === b.type && a.to
 
 export function playMove(position: Position, move: Move): Position {
   if (!validSquare(move.to) || (move.type === 'move' && !validSquare(move.from))) throw new Error('不正なマスです');
-  const legal = [...legalMoves(position)].find(candidate => sameMove(candidate, move));
+  const legal = [...legalMoves(position)].find(candidate => sameMove(candidate.move, move));
   if (!legal) throw new Error('その手は指せません');
-  return applyUnchecked(position, legal);
+  return legal.next;
 }
 
 /** Stable identity includes turn and BOTH hands, but excludes the move number. */
